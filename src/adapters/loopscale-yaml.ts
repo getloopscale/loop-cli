@@ -1,3 +1,6 @@
+import * as path from 'path';
+import * as fs from 'fs';
+
 export interface LoopScaleYamlApp {
   path: string;
   framework: string;
@@ -74,9 +77,6 @@ export function parseLoopScaleYaml(raw: string): LoopScaleYaml {
  * Walk up from cwd to gitRoot looking for loopscale.yaml, parse it, and return the result.
  */
 export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlResult | null {
-  const path = require('path');
-  const fs = require('fs');
-
   let dir = cwd;
   while (true) {
     const candidate = path.join(dir, 'loopscale.yaml');
