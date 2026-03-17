@@ -54,6 +54,50 @@ describe('ConfigStore', () => {
       store.saveToken('ghp_abc', 'user@test.com', 'team1');
       expect(store.getToken()).toBe('ghp_abc');
     });
+
+    it('should prefer LOOPSCALE_TOKEN env var over config file', () => {
+      store.saveToken('ghp_from_file', 'user@test.com', 'team1');
+      const original = process.env.LOOPSCALE_TOKEN;
+      try {
+        process.env.LOOPSCALE_TOKEN = 'ghp_from_env';
+        expect(store.getToken()).toBe('ghp_from_env');
+      } finally {
+        if (original === undefined) {
+          delete process.env.LOOPSCALE_TOKEN;
+        } else {
+          process.env.LOOPSCALE_TOKEN = original;
+        }
+      }
+    });
+
+    it('should return LOOPSCALE_TOKEN when no config file exists', () => {
+      const original = process.env.LOOPSCALE_TOKEN;
+      try {
+        process.env.LOOPSCALE_TOKEN = 'ghp_env_only';
+        expect(store.getToken()).toBe('ghp_env_only');
+      } finally {
+        if (original === undefined) {
+          delete process.env.LOOPSCALE_TOKEN;
+        } else {
+          process.env.LOOPSCALE_TOKEN = original;
+        }
+      }
+    });
+
+    it('should ignore empty LOOPSCALE_TOKEN and fall back to config file', () => {
+      store.saveToken('ghp_from_file', 'user@test.com', 'team1');
+      const original = process.env.LOOPSCALE_TOKEN;
+      try {
+        process.env.LOOPSCALE_TOKEN = '';
+        expect(store.getToken()).toBe('ghp_from_file');
+      } finally {
+        if (original === undefined) {
+          delete process.env.LOOPSCALE_TOKEN;
+        } else {
+          process.env.LOOPSCALE_TOKEN = original;
+        }
+      }
+    });
   });
 
   describe('getEmail', () => {
