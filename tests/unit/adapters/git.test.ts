@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025-2026 The LoopScale Authors
+
 import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025-2026 The LoopScale Authors
+
 import { parseLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
 
 describe('parseLoopScaleYaml', () => {
