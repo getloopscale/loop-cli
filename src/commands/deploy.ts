@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025-2026 The LoopScale Authors
+
 import { ApiError } from '../api/client';
 import { DeployRenderer, DeployResult } from '../output/deploy-renderer';
 import {
