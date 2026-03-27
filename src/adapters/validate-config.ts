@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { LoopScaleYaml, LoopScaleYamlApp, BuildStrategy } from './loopscale-yaml';
+import type { LoopScaleYaml } from './loopscale-yaml';
 
 export interface ValidationError {
   field: string;

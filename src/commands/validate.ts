@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
-import { validateConfig, ValidationError } from '../adapters/validate-config';
+import { validateConfig } from '../adapters/validate-config';
 import * as path from 'path';
 
 export interface ValidateDeps {
