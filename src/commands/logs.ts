@@ -57,15 +57,15 @@ export class LogsCommand {
       return this.exitWithError(opts, 'Not authenticated. Run: loopscale login', 4, 'AUTH_REQUIRED');
     }
 
-    // 2. Find loopscale.yaml
-    const yamlResult = this.deps.findLoopScaleYaml();
-    if (!yamlResult) {
-      return this.exitWithError(opts, 'No loopscale.yaml found. Run: loopscale init', 1, 'MISSING_CONFIG');
-    }
-
-    // 3. Validate build ID
+    // 2. Validate build ID — when --build is provided, loopscale.yaml is not required
+    // (the build ID is globally unique and sufficient for the API query)
     if (!opts.build) {
-      return this.exitWithError(opts, 'Build ID is required. Usage: loopscale logs --build <id>', 1, 'MISSING_BUILD_ID');
+      return this.exitWithError(
+        opts,
+        'Build ID is required. Find it in the output of \'loopscale deploy\' or \'loopscale deploy --no-wait\'.\nUsage: loopscale logs --build <id>',
+        1,
+        'MISSING_BUILD_ID',
+      );
     }
 
     // 4. Call API
