@@ -14,7 +14,6 @@ function createDeps(yamlResult: ReturnType<ValidateDeps['findLoopScaleYaml']>): 
   const output: string[] = [];
   const errors: string[] = [];
   return {
-    getToken: () => 'test-token',
     findLoopScaleYaml: () => yamlResult,
     writeTo: (msg: string) => output.push(msg),
     writeError: (msg: string) => errors.push(msg),
