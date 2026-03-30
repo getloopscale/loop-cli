@@ -2,25 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { ApiError } from '../api/client';
-
-interface LoopScaleYamlApp {
-  path: string;
-  framework: string;
-  type?: string;
-  port: number | null;
-  secrets?: string[];
-}
-
-interface LoopScaleYaml {
-  project: string;
-  apps: Record<string, LoopScaleYamlApp>;
-}
-
-interface LoopScaleYamlResult {
-  path: string;
-  content: LoopScaleYaml;
-  parseError?: string;
-}
+import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 
 interface StatusApiResponse {
   environment: string;
