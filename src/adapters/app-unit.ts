@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2025-2026 The LoopScale Authors
 
-import type { LoopScaleYamlApp, LoopScaleYamlAutoscaling, BuildStrategy } from './loopscale-yaml';
+import type { LoopScaleYamlApp, BuildStrategy } from './loopscale-yaml';
 
 /**
  * AppUnit is a fully resolved app — all fields required, ready for build plan generation.
