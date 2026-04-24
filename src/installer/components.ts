@@ -166,6 +166,11 @@ function buildPlatformValues(
     'loopscale-api.secrets.minioAccessKey': tokens.minioAccessKey,
     'loopscale-api.secrets.minioSecretKey': tokens.minioSecretKey,
     'loopscale-api.secrets.argoCallbackSecret': tokens.argoCallbackSecret,
+    // CHG-2026-04-25-E2E (Gap 2): bootstrap + service-auth secrets that the
+    // chart now templates. Without bootstrapSecret, POST /internal/bootstrap
+    // returns 401 and the install can't seed the first admin user.
+    'loopscale-api.secrets.bootstrapSecret': tokens.bootstrapSecret,
+    'loopscale-api.secrets.serviceAuthSecret': tokens.serviceAuthSecret,
 
     // ── loopscale-controller ───────────────────────────────────────────────────
     'loopscale-controller.config.baseDomain': config.domain,
