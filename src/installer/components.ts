@@ -146,6 +146,11 @@ function buildPlatformValues(
     'loopscale-controller.config.registryUrl': config.registry.endpoint,
     'loopscale-controller.config.argoNamespace': 'argo',
     'loopscale-controller.config.argocdNamespace': 'argocd',
+    // LOOPSCALE_CLUSTER_ISSUER: cert-manager ClusterIssuer for TLS. Customer can
+    // override via config.clusterIssuer; default production "letsencrypt-prod"
+    // assumes cert-manager is wired to Let's Encrypt. For self-signed or
+    // internal-only installs, customer should point to a custom issuer.
+    'loopscale-controller.config.clusterIssuer': config.clusterIssuer || 'letsencrypt-prod',
     'loopscale-controller.secrets.databaseUrl': config.database.url || 'postgres://loopscale:loopscale@postgresql.loop-runtime-system.svc:5432/loopscale?sslmode=disable',
     'loopscale-controller.secrets.giteaToken': tokens.giteaToken,
     'loopscale-controller.secrets.argocdToken': tokens.argocdPassword,
