@@ -3,6 +3,7 @@
 
 import { execSync } from 'child_process';
 import { PlatformConfig, PlatformStatus, ComponentStatus } from './types';
+import { BootstrapTokens } from './bootstrap';
 import { installOrUpgrade, uninstall, test as helmTest, releaseExists } from './helm';
 
 /**
@@ -97,41 +98,96 @@ export function installCRDs(log: (msg: string) => void): void {
 }
 
 /**
- * Build Helm values for the platform chart based on customer config.
+ * Build Helm values for the platform chart based on customer config + bootstrap tokens.
+ *
+ * This is the central function that wires all runtime configuration.
+ * Every token, credential, and URL needed by every component is set here.
  */
-function buildPlatformValues(config: PlatformConfig): Record<string, unknown> {
+function buildPlatformValues(
+  config: PlatformConfig,
+  tokens: BootstrapTokens,
+): Record<string, unknown> {
   const values: Record<string, unknown> = {
+    // ── Global ────────────────────────────────────────────────────────────
     'global.registry': 'registry.digitalocean.com/loop-runtime-system',
     'global.imagePullSecrets[0].name': IMAGE_PULL_SECRET_NAME,
+
     // CRDs installed separately — disable in umbrella
     'loopscale-crds.enabled': 'false',
-    // Disable components that need external CRDs (Argo Workflows, Prometheus Operator, VAP)
+
+    // Disable components that need external CRDs not yet available
     'loopscale-monitoring.enabled': 'false',
     'loopscale-admission-policies.enabled': 'false',
-    'loopscale-build-cwts.enabled': 'false',
+
+    // ── loopscale-api ──────────────────────────────────────────────────────────
+    'loopscale-api.config.baseDomain': config.domain,
+    'loopscale-api.config.giteaUrl': 'http://gitea-http.gitea.svc.cluster.local:3000',
+    'loopscale-api.config.argocdUrl': 'http://argocd-server.argocd.svc.cluster.local:80',
+    'loopscale-api.config.minioEndpoint': 'minio.loop-runtime-system.svc.cluster.local:9000',
+    'loopscale-api.config.registryUrl': config.registry.endpoint,
+    'loopscale-api.config.jwksUrl': 'http://ory-hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json',
+    'loopscale-api.config.jwtIssuer': 'http://ory-hydra-public.ory.svc.cluster.local:4444/',
+    'loopscale-api.config.argoNamespace': 'argo',
+    'loopscale-api.config.argocdNamespace': 'argocd',
+
+    // API secrets (Helm creates the K8s Secret with these values)
+    'loopscale-api.secrets.databaseUrl': config.database.url || 'postgres://loopscale:loopscale@postgresql.loop-runtime-system.svc:5432/loopscale?sslmode=disable',
+    'loopscale-api.secrets.giteaToken': tokens.giteaToken,
+    'loopscale-api.secrets.argocdToken': tokens.argocdPassword,
+    'loopscale-api.secrets.minioAccessKey': tokens.minioAccessKey,
+    'loopscale-api.secrets.minioSecretKey': tokens.minioSecretKey,
+    'loopscale-api.secrets.argoCallbackSecret': tokens.argoCallbackSecret,
+
+    // ── loopscale-controller ───────────────────────────────────────────────────
+    'loopscale-controller.config.baseDomain': config.domain,
+    'loopscale-controller.config.giteaUrl': 'http://gitea-http.gitea.svc.cluster.local:3000',
+    'loopscale-controller.config.argocdUrl': 'http://argocd-server.argocd.svc.cluster.local:80',
+    'loopscale-controller.config.minioEndpoint': 'minio.loop-runtime-system.svc.cluster.local:9000',
+    'loopscale-controller.config.registryUrl': config.registry.endpoint,
+    'loopscale-controller.config.argoNamespace': 'argo',
+    'loopscale-controller.config.argocdNamespace': 'argocd',
+    'loopscale-controller.secrets.databaseUrl': config.database.url || 'postgres://loopscale:loopscale@postgresql.loop-runtime-system.svc:5432/loopscale?sslmode=disable',
+    'loopscale-controller.secrets.giteaToken': tokens.giteaToken,
+    'loopscale-controller.secrets.argocdToken': tokens.argocdPassword,
+    'loopscale-controller.secrets.minioAccessKey': tokens.minioAccessKey,
+    'loopscale-controller.secrets.minioSecretKey': tokens.minioSecretKey,
+
+    // ── loopscale-tenant-controller ────────────────────────────────────────────
+    'loopscale-tenant-controller.config.giteaUrl': 'http://gitea-http.gitea.svc.cluster.local:3000',
+    'loopscale-tenant-controller.config.baseDomain': config.domain,
+    'loopscale-tenant-controller.config.argocdNamespace': 'argocd',
+    'loopscale-tenant-controller.secrets.giteaToken': tokens.giteaToken,
+
+    // ── loopscale-build-cwts ───────────────────────────────────────────────────
+    // CWT templates reference loopscale-minio-credentials secret directly
+    // (created separately by createMinioCredentialsSecret)
+    'loopscale-build-cwts.minio.insecure': 'true',
+
+    // ── Network policies ──────────────────────────────────────────────────
+    // Disable for initial install — cross-namespace egress requires known endpoints.
+    // Can be enabled after all services are up via `loopscale platform upgrade`.
+    'loopscale-api.networkPolicy.enabled': 'false',
+    'loopscale-controller.networkPolicy.enabled': 'false',
+    'loopscale-tenant-controller.networkPolicy.enabled': 'false',
   };
 
-  // API config
-  values['loopscale-api.config.baseDomain'] = config.domain;
-  values['loopscale-api.config.giteaUrl'] = `http://gitea-http.gitea.svc.cluster.local:3000`;
-  values['loopscale-api.config.argocdUrl'] = `http://argocd-server.argocd.svc.cluster.local:80`;
-  values['loopscale-api.config.minioEndpoint'] = `minio.loop-runtime-system.svc.cluster.local:9000`;
-  values['loopscale-api.config.registryUrl'] = config.registry.endpoint;
-
-  // Database
-  if (config.database.external && config.database.url) {
-    values['loopscale-api.secrets.databaseUrl'] = config.database.url;
-    values['loopscale-controller.secrets.databaseUrl'] = config.database.url;
+  // ── Kubeconfig (single-cluster mode) ──────────────────────────────────
+  if (!config.clusters || config.clusters.mode === 'single') {
+    values['loopscale-api.kubeconfig.build.existingConfigMap'] = 'loopscale-build-kubeconfig';
+    values['loopscale-api.kubeconfig.runtime.existingConfigMap'] = 'loopscale-runtime-kubeconfig';
+    values['loopscale-controller.kubeconfig.build.existingConfigMap'] = 'loopscale-build-kubeconfig';
+    values['loopscale-tenant-controller.kubeconfig.build.existingConfigMap'] = 'loopscale-build-kubeconfig';
+    values['loopscale-tenant-controller.kubeconfig.runtime.existingConfigMap'] = 'loopscale-runtime-kubeconfig';
   }
 
-  // Profile-based sizing
+  // ── Profile-based sizing ──────────────────────────────────────────────
   if (config.profile === 'production') {
     values['loopscale-api.replicaCount'] = '2';
     values['loop-console.replicaCount'] = '2';
     values['loopscale-dashboard.replicaCount'] = '2';
     values['loopscale-api.networkPolicy.enabled'] = 'true';
-    values['loop-console.networkPolicy.enabled'] = 'true';
-    values['loopscale-dashboard.networkPolicy.enabled'] = 'true';
+    values['loopscale-controller.networkPolicy.enabled'] = 'true';
+    values['loopscale-tenant-controller.networkPolicy.enabled'] = 'true';
   }
 
   return values;
@@ -140,8 +196,12 @@ function buildPlatformValues(config: PlatformConfig): Record<string, unknown> {
 /**
  * Install LoopScale platform components via umbrella chart.
  */
-export function installPlatform(config: PlatformConfig, log: (msg: string) => void): void {
-  const values = buildPlatformValues(config);
+export function installPlatform(
+  config: PlatformConfig,
+  tokens: BootstrapTokens,
+  log: (msg: string) => void,
+): void {
+  const values = buildPlatformValues(config, tokens);
 
   log('  Installing LoopScale platform...');
   installOrUpgrade({
@@ -160,8 +220,13 @@ export function installPlatform(config: PlatformConfig, log: (msg: string) => vo
 /**
  * Upgrade LoopScale platform to a new version.
  */
-export function upgradePlatform(version: string, config: PlatformConfig, log: (msg: string) => void): void {
-  const values = buildPlatformValues(config);
+export function upgradePlatform(
+  version: string,
+  config: PlatformConfig,
+  tokens: BootstrapTokens,
+  log: (msg: string) => void,
+): void {
+  const values = buildPlatformValues(config, tokens);
 
   log(`  Upgrading to v${version}...`);
 
@@ -215,9 +280,10 @@ export function validateInstallation(log: (msg: string) => void): boolean {
 /**
  * Wait for all pods in loop-runtime-system to be Ready.
  */
-export function waitForPods(log: (msg: string) => void, timeoutSec = 120): boolean {
+export function waitForPods(log: (msg: string) => void, timeoutSec = 180): boolean {
   log('  Waiting for pods...');
-  const deadline = Date.now() + timeoutSec * 1000;
+  const start = Date.now();
+  const deadline = start + timeoutSec * 1000;
 
   while (Date.now() < deadline) {
     try {
@@ -228,13 +294,27 @@ export function waitForPods(log: (msg: string) => void, timeoutSec = 120): boole
       const statuses = output.split(' ').filter(Boolean);
       const allReady = statuses.length > 0 && statuses.every((s) => s === 'True');
       if (allReady) {
-        log(`  ✓ All ${statuses.length} pods Ready (${Math.round((Date.now() - (deadline - timeoutSec * 1000)) / 1000)}s)`);
+        const elapsed = Math.round((Date.now() - start) / 1000);
+        log(`  ✓ All ${statuses.length} pods Ready (${elapsed}s)`);
         return true;
       }
     } catch {
       // kubectl may fail transiently
     }
-    execSync('sleep 3');
+    execSync('sleep 5');
+  }
+
+  // Show which pods aren't ready for debugging
+  try {
+    const notReady = execSync(
+      `kubectl get pods -n loop-runtime-system --field-selector=status.phase!=Running --no-headers 2>/dev/null || true`,
+      { encoding: 'utf-8', timeout: 5_000 },
+    ).trim();
+    if (notReady) {
+      log(`  Pods not ready:\n${notReady}`);
+    }
+  } catch {
+    // ignore
   }
 
   log('  ✗ Timeout waiting for pods');
