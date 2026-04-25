@@ -11,7 +11,13 @@ import { installOrUpgrade, uninstall, test as helmTest, releaseExists } from './
  */
 const CHART_REGISTRY = 'oci://registry.digitalocean.com/loop-runtime-system/helm';
 const CHART_VERSION = '0.2.0';
-const IMAGE_PULL_SECRET_NAME = 'loop-runtime-system-pull';
+// CHG-2026-04-25-E2E: the EnvironmentController copies a pull secret named
+// EXACTLY `loop-runtime-system` from the `loop-runtime-system` namespace into each tenant
+// runtime namespace (operators/internal/controller/environment_rbac.go).
+// Using a different name here breaks image pulls in tenant namespaces with
+// "FailedToRetrieveImagePullSecret" → ImagePullBackOff, blocking deploys
+// with no actionable hint. Keep this in sync with the operator constant.
+const IMAGE_PULL_SECRET_NAME = 'loop-runtime-system';
 
 /**
  * For E2E smoke testing of in-flight chart changes that haven't been
@@ -174,6 +180,13 @@ function buildPlatformValues(
     'loopscale-api.config.jwtIssuer': 'http://ory-hydra-public.ory.svc.cluster.local:4444/',
     'loopscale-api.config.argoNamespace': 'argo',
     'loopscale-api.config.argocdNamespace': 'argocd',
+    // CHG-2026-04-25-E2E: LOOPSCALE_CLUSTER_ISSUER must match the issuer
+    // provisioned by the installer (Step 5). Chart default is
+    // `letsencrypt-prod` which doesn't exist in dev/local clusters,
+    // causing every Certificate to get stuck on a non-existent issuer
+    // → no TLS → ingress unreachable → release never goes ACTIVE.
+    'loopscale-api.config.clusterIssuer': config.clusterIssuer
+      || (config.profile === 'production' ? 'letsencrypt-prod' : 'loopscale-ca-issuer'),
 
     // API secrets (Helm creates the K8s Secret with these values)
     'loopscale-api.secrets.databaseUrl': config.database.url || 'postgres://loopscale:loopscale@postgresql.loop-runtime-system.svc:5432/loopscale?sslmode=disable',
