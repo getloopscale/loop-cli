@@ -424,14 +424,24 @@ export function waitForPods(log: (msg: string) => void, timeoutSec = 180): boole
 export function getPlatformStatus(): PlatformStatus {
   const components: ComponentStatus[] = [];
 
-  // Check each LoopScale component
-  const loopScaleComponents = ['loopscale-api', 'loopscale-tenant-controller', 'loopscale-controller', 'loop-console', 'loopscale-dashboard'];
+  // Check each LoopScale component — try both label conventions:
+  // charts/ uses app.kubernetes.io/name, infra/helm/ uses app=<name>
+  const loopScaleComponents = ['loopscale-api', 'tenant-controller', 'loopscale-controller', 'loop-console', 'loopscale-dashboard'];
   for (const name of loopScaleComponents) {
     try {
-      const output = execSync(
-        `kubectl get deploy -n loop-runtime-system -l app.kubernetes.io/name=${name} -o jsonpath="{.items[0].status.readyReplicas}/{.items[0].spec.replicas}"`,
-        { encoding: 'utf-8', timeout: 5_000 },
-      ).trim();
+      // Try standard label first, then infra/helm label
+      let output = '';
+      try {
+        output = execSync(
+          `kubectl get deploy -n loop-runtime-system -l app.kubernetes.io/name=${name} -o jsonpath="{.items[0].status.readyReplicas}/{.items[0].spec.replicas}"`,
+          { encoding: 'utf-8', timeout: 5_000 },
+        ).trim();
+      } catch {
+        output = execSync(
+          `kubectl get deploy -n loop-runtime-system -l app=${name} -o jsonpath="{.items[0].status.readyReplicas}/{.items[0].spec.replicas}"`,
+          { encoding: 'utf-8', timeout: 5_000 },
+        ).trim();
+      }
       components.push({
         name,
         status: output.startsWith('0/') || !output ? 'Pending' : 'Running',
@@ -453,8 +463,12 @@ export function getPlatformStatus(): PlatformStatus {
     // ignore
   }
 
-  // Determine phase
-  const installed = releaseExists('loopscale', 'loop-runtime-system');
+  // Determine phase — detect both umbrella helm release AND individual helmfile releases.
+  // Helmfile installs releases individually (loopscale-api, tenant-controller, etc.), not as
+  // a single umbrella release named "loopscale". Check if any component is detected as installed.
+  const hasUmbrellaRelease = releaseExists('loopscale', 'loop-runtime-system');
+  const hasHelmfileComponents = components.some((c) => c.status !== 'NotInstalled');
+  const installed = hasUmbrellaRelease || hasHelmfileComponents;
   let phase: PlatformStatus['phase'] = 'NotInstalled';
   if (installed) {
     const allRunning = components.every((c) => c.status === 'Running');
