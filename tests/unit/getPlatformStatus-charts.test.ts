@@ -45,11 +45,13 @@ describe('getPlatformStatus — chart inventory pinning', () => {
     }
   });
 
-  it('LOOPSCALE_COMPONENTS contains the four real LoopScale charts', () => {
+  // Post-operator-split (CHG-2026-04-30-INFRA-PARITY T1.5): the legacy
+  // loopscale-controller + tenant-controller charts were DELETED. Operators now
+  // ship via charts/loopscale-{tenant,app,preview,platform}-operator (OCI). The
+  // bootstrap-only charts in infra/helm/ are loopscale-api + loop-console.
+  it('LOOPSCALE_COMPONENTS contains the bootstrap charts in infra/helm/', () => {
     expect(LOOPSCALE_COMPONENTS).toEqual([
       'loopscale-api',
-      'loopscale-controller',
-      'tenant-controller',
       'loop-console',
     ]);
   });
