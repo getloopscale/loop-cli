@@ -11,7 +11,6 @@ import {
   spawnLoopScale,
   mkTmpHome,
   cleanupTmpHome,
-  parseLastJsonLine,
 } from './_fixtures/spawn-helper';
 
 const tmpHomes: string[] = [];
