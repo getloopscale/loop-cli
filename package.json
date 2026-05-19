@@ -1,7 +1,7 @@
 {
   "name": "@loopscale/cli",
   "version": "0.1.0",
-  "description": "CLI-first Kubernetes PaaS for monorepo deployments",
+  "description": "CLI-first Kubernetes LoopScaleCloud for monorepo deployments",
   "main": "dist/index.js",
   "bin": {
     "loopscale": "./bin/loopscale"
