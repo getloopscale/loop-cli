@@ -58,11 +58,11 @@ export function registerDeployCommands(deps: CommandDeps): void {
         getSourceIdentifier,
         createSourceBundle,
         checkSensitiveFiles,
-        uploadSource: (bundlePath: string, loopScaleYamlPath: string) =>
+        uploadSource: (bundlePath: string, servicesJsonPath: string) =>
           // configStore.getToken() honors the LOOPSCALE_TOKEN env var; the older
           // getConfig()?.token path silently ignored env-only auth (CI mode),
           // which broke `loopscale deploy` whenever no config file was written.
-          uploadSource(apiUrl, configStore.getToken(), bundlePath, loopScaleYamlPath),
+          uploadSource(apiUrl, configStore.getToken(), bundlePath, servicesJsonPath),
         submitBuild: async (input) => {
           const headers: Record<string, string> = {
             'Idempotency-Key': input.idempotencyKey,
