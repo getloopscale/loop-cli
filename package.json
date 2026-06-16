@@ -6,6 +6,9 @@
   "bin": {
     "loopscale": "./bin/loopscale"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc",
     "test": "jest",
