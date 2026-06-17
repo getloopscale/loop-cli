@@ -15,3 +15,6 @@ Format: Keep a Changelog + Semantic Versioning.
 ### Changed
 - Renamed the npm package from `@loopscale/cli` to `loopscale` (the `@loopscale` scope is
   unavailable on the public registry; `loopscale` matches the `getloopscale` org).
+- Expanded `CLAUDE.md` into a self-governing repo contract (build/test, the cli↔engine
+  seam, exit-code + `--json` invariants, acyclic dependency-direction) — M5 of the
+  decomposition roadmap.
