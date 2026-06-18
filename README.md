@@ -1,4 +1,4 @@
-# `@loopscale/cli` — deploy CLI for LoopScaleCloud
+# `loopscale` — deploy CLI for LoopScaleCloud
 
 The `loopscale` CLI is the deploy companion to the [LoopZero OSS framework](https://github.com/getloopscale/loopzero). It authenticates with LoopScaleCloud, uploads your application bundle + `.loopscale/services.json` artifact, streams the build/deploy events, and surfaces logs and rollback controls.
 
@@ -6,10 +6,10 @@ The `loopscale` CLI is the deploy companion to the [LoopZero OSS framework](http
 
 ```bash
 # In your project (recommended — version-pinned in package.json):
-npm install --save-dev @loopscale/cli
+npm install --save-dev loopscale
 
 # Or globally:
-npm install -g @loopscale/cli
+npm install -g loopscale
 ```
 
 You also need LoopZero installed so `loopscale deploy` can build the `.loopscale/services.json` artifact automatically. In typical LoopZero projects it is already a dev dependency:
@@ -52,7 +52,7 @@ jobs:
     steps:
       - run: npm ci
       - uses: actions/download-artifact@v4
-      - run: npx @loopscale/cli deploy --prebuilt
+      - run: npx loopscale deploy --prebuilt
         env:
           LOOPSCALE_TOKEN: ${{ secrets.LOOPSCALE_TOKEN }}
 ```
@@ -117,4 +117,4 @@ loopscale --version | awk -F. '{ if ($1 == 0 && $2 < 2) print "old"; else print 
 
 ## Source
 
-This package lives in [loop-console/loopscale/cli](https://github.com/getloopscale/loop-console). See the `docs/architecture/` folder for the integration flow with the LoopZero framework.
+This package is developed at [getloopscale/loop-cli](https://github.com/getloopscale/loop-cli). See [`CLAUDE.md`](./CLAUDE.md) for the architecture and the integration flow with the [LoopZero framework](https://github.com/getloopscale/loopzero).
