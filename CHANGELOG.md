@@ -5,6 +5,20 @@ Format: Keep a Changelog + Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- `src/config/constants.ts` — canonical `LOOPSCALE_URL` comment rewritten per the
+  QA dogfooding 2026-06-21 close (#130). The legacy comment said `set
+  LOOPSCALE_URL=https://api-dev.getloopscale.com` but that hostname does NOT resolve in
+  the dev-public DNS. New canonical: `set
+  LOOPSCALE_URL=https://app-dev.getloopscale.com/engine` (the engine REST is proxied
+  under `/engine/*` on the dashboard host). Standalone-multi local
+  alternative + reference to the stale value preserved for archaeology.
+  NEW hermetic regression-lock at
+  `tests/unit/constants-comment-canonical.test.ts` (3 specs PASS) with
+  anchored regex so the audit only fires on the directive shape
+  (`set LOOPSCALE_URL=...`) and NOT on prose references that document the
+  history.
+
 ### Added
 
 ### Changed
