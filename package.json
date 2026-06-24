@@ -1,7 +1,7 @@
 {
   "name": "loopscale",
-  "version": "0.3.0",
-  "description": "CLI-first deploys for LoopScaleCloud \u2014 one command from monorepo to running service.",
+  "version": "0.3.1",
+  "description": "CLI-first deploys for LoopScaleCloud — one command from monorepo to running service.",
   "keywords": [
     "cli",
     "deploy",
