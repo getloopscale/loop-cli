@@ -112,3 +112,71 @@ describe('findServicesJson — --services-json override (EC-4)', () => {
     );
   });
 });
+
+// Sprint 4 plan qa-sprint4-cleanup-2026-06-25 T1.1 — cascade .loopscale/ → .loopzero/
+// closes loop-console#29.B2: loopzero v0.5.0+ writes manifests to .loopzero/services.json by default
+// while loopscale-cli previously only searched .loopscale/services.json. The walk-up loop now also checks
+// .loopzero/services.json at the same dir level as a fallback (after .loopscale/services.json), so users
+// with only a loopzero-default build can deploy without `--services-json` override.
+//
+// EC-1 absorbed: test placed at tests/unit/adapters/ to match jest.config.js roots: ['<rootDir>/tests'].
+function writeLoopZeroServicesJson(dir: string, content = '{}'): string {
+  const loopzeroDir = path.join(dir, '.loopzero');
+  fs.mkdirSync(loopzeroDir, { recursive: true });
+  const filePath = path.join(loopzeroDir, 'services.json');
+  fs.writeFileSync(filePath, content);
+  return filePath;
+}
+
+describe('findServicesJson — cascade .loopscale/ → .loopzero/ (Sprint 4 #29.B2)', () => {
+  let tmpRoot: string;
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'svcjson-cascade-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('finds .loopzero/services.json when only .loopzero/ exists (closes #29.B2)', () => {
+    const expected = writeLoopZeroServicesJson(tmpRoot, '{"version":2,"project":"probe","services":[]}');
+    const result = findServicesJson(tmpRoot, tmpRoot);
+    expect(result).not.toBeNull();
+    expect(result?.path).toBe(expected);
+  });
+
+  it('prefers .loopscale/services.json over .loopzero/services.json when both exist (backward compat)', () => {
+    const preferred = writeServicesJson(tmpRoot, '{"version":2,"project":"loopscale-pref","services":[]}');
+    writeLoopZeroServicesJson(tmpRoot, '{"version":2,"project":"loopzero-pref","services":[]}');
+    const result = findServicesJson(tmpRoot, tmpRoot);
+    expect(result?.path).toBe(preferred);
+  });
+
+  it('finds .loopzero/services.json in ancestor before gitRoot (walk-up applies to cascade too)', () => {
+    const expected = writeLoopZeroServicesJson(tmpRoot);
+    const deep = path.join(tmpRoot, 'apps', 'api', 'src');
+    fs.mkdirSync(deep, { recursive: true });
+    const result = findServicesJson(deep, tmpRoot);
+    expect(result?.path).toBe(expected);
+  });
+
+  it('stops at gitRoot — returns null when neither .loopscale/ nor .loopzero/ exists within scope', () => {
+    const cwd = path.join(tmpRoot, 'src');
+    fs.mkdirSync(cwd);
+    const result = findServicesJson(cwd, tmpRoot);
+    expect(result).toBeNull();
+  });
+
+  it('--services-json override still short-circuits the cascade (EC-10 from edge-case-plan)', () => {
+    // Override pointing at a custom path bypasses both .loopscale/ and .loopzero/ checks entirely.
+    writeServicesJson(tmpRoot, '{"version":2,"project":"loopscale-pref","services":[]}');
+    writeLoopZeroServicesJson(tmpRoot, '{"version":2,"project":"loopzero-pref","services":[]}');
+    const outDir = path.join(tmpRoot, 'out');
+    fs.mkdirSync(outDir);
+    const customPath = path.join(outDir, 'services.json');
+    fs.writeFileSync(customPath, '{"version":2,"project":"override","services":[]}');
+    const result = findServicesJson(tmpRoot, tmpRoot, customPath);
+    expect(result?.path).toBe(customPath);
+  });
+});

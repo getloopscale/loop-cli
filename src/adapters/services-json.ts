@@ -14,6 +14,13 @@ import * as path from 'path';
 
 const SERVICES_JSON_RELATIVE = path.join('.loopscale', 'services.json');
 
+// Sprint 4 plan qa-sprint4-cleanup-2026-06-25 T1.2 — cascade .loopscale/ → .loopzero/
+// closes loop-console#29.B2. loopzero v0.5.0+ writes manifests to .loopzero/services.json
+// by default (was .loopscale/services.json pre-0.5.0). Walk-up checks BOTH at each dir level,
+// preferring .loopscale/ for backward compatibility with users who built via `loopzero build --target loop-console`
+// (which still emits .loopscale/) or hand-crafted the manifest.
+const SERVICES_JSON_RELATIVE_FALLBACK = path.join('.loopzero', 'services.json');
+
 /**
  * Thrown when `--services-json <path>` was supplied but the target file does
  * not exist. Distinct from "no services.json discovered" because the user
@@ -55,9 +62,15 @@ export function findServicesJson(
 
   let dir = cwd;
   while (true) {
+    // Sprint 4 T1.2 cascade: check .loopscale/ first (backward-compat), then .loopzero/ fallback
+    // at the SAME dir level before walking up. The first match wins.
     const candidate = path.join(dir, SERVICES_JSON_RELATIVE);
     if (fs.existsSync(candidate)) {
       return { path: candidate };
+    }
+    const fallbackCandidate = path.join(dir, SERVICES_JSON_RELATIVE_FALLBACK);
+    if (fs.existsSync(fallbackCandidate)) {
+      return { path: fallbackCandidate };
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {
       return null;

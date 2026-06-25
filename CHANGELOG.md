@@ -6,6 +6,8 @@ Format: Keep a Changelog + Semantic Versioning.
 ## [Unreleased]
 
 ### Fixed
+- `src/adapters/services-json.ts` — **`loopscale deploy` fails with `services.json not found` even when `loopzero build` succeeded** (closes getloopscale/loop-console#29.B2). loopzero v0.5.0+ writes manifests to `.loopzero/services.json` by default; loopscale-cli previously only searched `.loopscale/services.json`. The walk-up loop now cascades through both at each dir level, preferring `.loopscale/` for backward compat with users who built via `loopzero build --target loop-console` (still emits `.loopscale/`). The `--services-json <path>` override flag continues to short-circuit the cascade. 5 NEW hermetic regression tests at `tests/unit/adapters/services-json.test.ts § cascade .loopscale/ → .loopzero/ (Sprint 4 #29.B2)`. Full suite 1303 PASS / 0 FAIL (was 1298 pre-Sprint-4 + 5 new). Plan reference: `loopscale/.claude/knowledge-base/plans/qa-sprint4-cleanup-2026-06-25-plan.md` Phase 1 (T1.0..T1.3). EC-1 absorption: T1.0 pre-flight probe caught that `jest.config.js roots: ['<rootDir>/tests']` would have silently skipped tests at `src/adapters/*.test.ts`; placed under canonical `tests/unit/adapters/`.
+
 - `src/auth/device-flow.ts` — **`loopscale login --device-flow` 401 on dev-public**
   (root cause: CLI prepended canonical
   `LOOPSCALE_URL=https://app-dev.getloopscale.com/engine` to `/v1/auth/device/*` and the
