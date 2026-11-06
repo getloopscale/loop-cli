@@ -164,6 +164,20 @@ end-user CLI.)
 | `loopscale secret` | Manage application secrets |
 | `loopscale scale` | Scale a service (fixed replicas or autoscaling) |
 | `loopscale preview` | Manage preview environments |
+| `loopscale storage` | Store files (`upload`/`download`/`list`/`share`) + `loopscale storage sync` a folder ↔ local dir |
+
+</details>
+
+<details>
+<summary><b>Claude Code integration</b> — keep a shared <code>.claude/</code> in sync</summary>
+
+`loopscale storage sync <dir> --prefix <p>` bidirectionally syncs a stored folder to a
+local directory (conflict-safe, `--dry-run`, `--exclude` globs). Wire it to Claude
+Code's `SessionStart`/`SessionEnd` hooks to pull your shared `.claude/` on session
+start and push edits on end — see
+[`integrations/claude-code/`](https://github.com/getloopscale/loop-cli/tree/develop/integrations/claude-code)
+for the example `settings.json` and the safety notes (executable config is fenced
+out of the sync by default).
 
 </details>
 
