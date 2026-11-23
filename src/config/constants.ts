@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2025-2026 The LoopScale Authors
 
+import { readEnv } from './env';
+
 /**
  * Centralized constants for the LoopScale CLI.
  * All magic numbers and configurable defaults live here.
@@ -9,9 +11,13 @@
  * In CI mode (CI=true), behavior may differ — see individual constant docs.
  */
 
-/** Parse an integer from an environment variable, falling back to defaultValue on missing or invalid input. */
-function envInt(name: string, defaultValue: number): number {
-  const raw = process.env[name];
+/**
+ * Parse an integer from an environment variable (current name first, then the
+ * deprecated `LOOPSCALE_*` names), falling back to defaultValue on missing or
+ * invalid input.
+ */
+function envInt(name: string, legacyName: string, defaultValue: number): number {
+  const raw = readEnv(name, legacyName);
   if (!raw) return defaultValue;
   const parsed = parseInt(raw, 10);
   return isNaN(parsed) ? defaultValue : parsed;
@@ -23,7 +29,8 @@ function envInt(name: string, defaultValue: number): number {
  * MEET-040: Single URL for all CLI operations.
  * Traefik routes /v1/auth/* → cloud service, /* → engine API.
  *
- * Priority: LOOPSCALE_URL > LOOPSCALE_API_URL (deprecated) > fallback.
+ * Priority: LOOPSCALE_URL > LOOPSCALE_URL (deprecated) > LOOPSCALE_API_URL
+ * (deprecated) > fallback.
  * Local dev: port 8080 matches the Traefik-less direct API server.
  * Dev-public cluster: set LOOPSCALE_URL=https://app-dev.getloopscale.com/engine
  * (engine REST is proxied under /engine/* on the dashboard host;
@@ -36,12 +43,9 @@ function envInt(name: string, defaultValue: number): number {
  */
 export const DEFAULT_API_URL_FALLBACK = 'http://localhost:8080';
 
-/** Returns the unified API URL. Checks LOOPSCALE_URL first, then legacy LOOPSCALE_API_URL. */
+/** Returns the unified API URL. Checks LOOPSCALE_URL first, then the legacy LOOPSCALE_URL and LOOPSCALE_API_URL. */
 export function getDefaultApiUrl(): string {
-  const url = process.env.LOOPSCALE_URL || process.env.LOOPSCALE_API_URL || DEFAULT_API_URL_FALLBACK;
-  if (process.env.LOOPSCALE_API_URL && !process.env.LOOPSCALE_URL) {
-    // Legacy env var — accepted but deprecated
-  }
+  const url = readEnv('LOOPSCALE_URL', 'LOOPSCALE_URL', 'LOOPSCALE_API_URL') || DEFAULT_API_URL_FALLBACK;
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     throw new Error(`Invalid LOOPSCALE_URL: must start with http:// or https://. Got: ${url}`);
   }
@@ -49,31 +53,31 @@ export function getDefaultApiUrl(): string {
 }
 
 /** HTTP request timeout for API calls (ms). Override: LOOPSCALE_API_TIMEOUT */
-export const API_REQUEST_TIMEOUT_MS = envInt('LOOPSCALE_API_TIMEOUT', 30000);
+export const API_REQUEST_TIMEOUT_MS = envInt('LOOPSCALE_API_TIMEOUT', 'LOOPSCALE_API_TIMEOUT', 30000);
 
 /** HTTP timeout for source bundle upload (ms). Override: LOOPSCALE_UPLOAD_TIMEOUT */
-export const UPLOAD_TIMEOUT_MS = envInt('LOOPSCALE_UPLOAD_TIMEOUT', 120000);
+export const UPLOAD_TIMEOUT_MS = envInt('LOOPSCALE_UPLOAD_TIMEOUT', 'LOOPSCALE_UPLOAD_TIMEOUT', 120000);
 
 // --- Dashboard URL (T2.1 of plan 2026-06-11-code-review-remediation) ---
 
 /**
  * Default URL of the LoopScale dashboard (browser-facing) shown in CLI error
- * messages that prompt the user to sign up or sign in. Canonical
- * `dev-public-domain-canonicalization` pattern is `app-dev.getloopscale.com`
- * (note hyphen, NOT `app.dev` — that mistyped pattern lived in the
- * AUTH_FAILED error message before T2.1).
+ * messages that prompt the user to sign up or sign in. Production hosts are
+ * `app|auth|cloud.getloopscale.com`; staging inserts `staging.` before the
+ * apex (`app.staging.getloopscale.com`).
  *
  * Sponsor mandate 2026-06-11 "PROIBINDO CONFIGURAÇÃO HARDCODED" required
  * deriving this from env so operators in custom environments
  * (self-hosted, on-prem, alt cloud cell) can override without forking.
  *
  * Override: LOOPSCALE_DASHBOARD_URL=https://my-dashboard.example.com
+ * (the deprecated LOOPSCALE_DASHBOARD_URL is still read).
  */
-export const DEFAULT_DASHBOARD_URL_FALLBACK = 'https://app-dev.getloopscale.com';
+export const DEFAULT_DASHBOARD_URL_FALLBACK = 'https://app.getloopscale.com';
 
 /** Returns the user-facing dashboard URL with env override + validation. */
 export function getDashboardUrl(): string {
-  const url = process.env.LOOPSCALE_DASHBOARD_URL || DEFAULT_DASHBOARD_URL_FALLBACK;
+  const url = readEnv('LOOPSCALE_DASHBOARD_URL', 'LOOPSCALE_DASHBOARD_URL') || DEFAULT_DASHBOARD_URL_FALLBACK;
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     throw new Error(
       `Invalid LOOPSCALE_DASHBOARD_URL: must start with http:// or https://. Got: ${url}`,
@@ -87,13 +91,13 @@ export function getDashboardUrl(): string {
 /**
  * MEET-040: getCloudUrl returns the same base URL as getDefaultApiUrl.
  * Traefik routes /v1/auth/* to cloud service. No separate URL needed.
- * Legacy LOOP_CONSOLE_URL accepted for backward compatibility.
+ * LOOPSCALE_CLOUD_URL (or the deprecated LOOP_CONSOLE_URL) overrides it.
  */
 export function getCloudUrl(): string {
-  if (process.env.LOOP_CONSOLE_URL) {
-    const url = process.env.LOOP_CONSOLE_URL;
+  const url = readEnv('LOOPSCALE_CLOUD_URL', 'LOOP_CONSOLE_URL');
+  if (url) {
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      throw new Error(`Invalid LOOP_CONSOLE_URL: must start with http:// or https://. Got: ${url}`);
+      throw new Error(`Invalid LOOPSCALE_CLOUD_URL: must start with http:// or https://. Got: ${url}`);
     }
     return url;
   }
@@ -126,7 +130,7 @@ export const SSE_MAX_RETRIES = 15;
  * activity-based per-event timeout (deploy.ts:557-572) still resets on
  * every SSE event, so the 30min hard ceiling only fires when the build
  * itself stalls without progress events — the intended semantic. */
-export const DEPLOY_TIMEOUT_MS = envInt('LOOPSCALE_DEPLOY_TIMEOUT', 30 * 60 * 1000);
+export const DEPLOY_TIMEOUT_MS = envInt('LOOPSCALE_DEPLOY_TIMEOUT', 'LOOPSCALE_DEPLOY_TIMEOUT', 30 * 60 * 1000);
 
 /** Maximum environment name length (RFC 1123 label). */
 export const MAX_ENVIRONMENT_NAME_LENGTH = 63;

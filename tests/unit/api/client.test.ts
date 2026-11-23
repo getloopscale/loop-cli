@@ -93,7 +93,7 @@ describe('ApiClient', () => {
       expect(fetchFn.lastUrl).toBe('http://api.example.com/tenants');
     });
 
-    it('should default to LOOPSCALE_API_URL env var', () => {
+    it('should still default to the legacy LOOPSCALE_API_URL env var', () => {
       const original = process.env.LOOPSCALE_API_URL;
       process.env.LOOPSCALE_API_URL = 'http://custom-api:8080';
 

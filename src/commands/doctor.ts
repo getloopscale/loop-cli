@@ -121,7 +121,7 @@ export class DoctorCommand {
           description: 'API reachability',
           status: 'fail',
           detail: ping.error || 'API not reachable',
-          suggested_action: 'Check internet connection and firewall; verify https://api.getloopscale.com is accessible',
+          suggested_action: 'Check internet connection and firewall; verify the API URL (LOOPSCALE_URL) is reachable',
         });
       }
     } catch (err) {

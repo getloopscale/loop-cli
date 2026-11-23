@@ -83,7 +83,7 @@ export function createProgram(): Command {
   program
     .name('loopscale')
     .version(cliVersion)
-    .description('CLI-first Kubernetes LoopScaleCloud for monorepo deployments')
+    .description('CLI-first deploys for LoopScale: one command from monorepo to running service')
     .option('--json', 'Output in JSON format');
 
   // F-05: Configure Commander to output JSON errors when --json is present.

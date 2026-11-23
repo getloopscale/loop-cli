@@ -1,4 +1,4 @@
-# Taskfile.yml — loopscale-cli repo
+# Taskfile.yml for the LoopScale CLI repo
 #
 # T2.1 of plan canonical-tests-rewrite-v2 v1.0 per ADR-2026-06-17-T3.
 # Closes F-001 BLOCKER from audit 2026-06-17-canonical-tests-deep-review:
