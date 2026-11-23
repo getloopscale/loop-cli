@@ -1,12 +1,10 @@
 <div align="center">
 
-<img src="https://getloopscale.com/logo.png" alt="LoopScale CLI" width="128" height="128" />
-
 # LoopScale CLI
 
 **From monorepo to running service in one command.**
 
-The CLI-first deploy client for **LoopScaleCloud** — authenticate, build, upload, and
+The CLI-first deploy client for **LoopScale** — authenticate, build, upload, and
 stream a deploy from your terminal or CI. A thin HTTP client over the engine's
 REST API: scriptable exit codes, stable `--json` output, zero-config deploys.
 Apache-2.0.
@@ -16,12 +14,12 @@ Apache-2.0.
 [![Tests](https://img.shields.io/badge/tests-1%2C300%2B%20passing-brightgreen?style=flat-square)](#testing)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Commander](https://img.shields.io/badge/Commander.js-12-555?style=flat-square)](https://github.com/tj/commander.js)
-[![npm](https://img.shields.io/badge/npm-%40getloopscale%2Fcli-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/loopscale)
+[![npm](https://img.shields.io/badge/npm-%40getloopscale%2Fcli-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@getloopscale/cli)
 [![Status](https://img.shields.io/badge/status-pre--release-orange?style=flat-square)](#status)
 
 [Quickstart](#quickstart) · [Why](#why-loopscale-cli) · [Commands](#commands) · [CI/CD](#cicd) · [Contracts](#contracts) · [Architecture](#architecture) · [Comparison](#comparison) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
-**Part of [LoopScale](https://getloopscale.com) — the open platform for AI agents.** [Learn more →](https://getloopscale.com)
+**Part of [LoopScale](https://getloopscale.com).**
 
 </div>
 
@@ -35,7 +33,7 @@ CI script. Managed PaaS CLIs give you that ergonomics — but they bind you to
 their control plane.
 
 **LoopScale CLI gives you the deploy ergonomics of a managed PaaS over a control
-plane you can self-host.** Point it at a LoopScaleCloud API, run `loopscale`, and your
+plane you can self-host.** Point it at a LoopScale API, run `loopscale`, and your
 monorepo's apps build and deploy in one step — with the build/deploy events
 streaming back to your terminal and a clean exit code your CI can branch on.
 
@@ -81,8 +79,8 @@ npm you can run it from source.
 
 ```bash
 # From source
-git clone https://github.com/getloopscale/loop-cli.git
-cd loopscale-cli
+git clone https://github.com/getloopscale/cli.git
+cd cli
 npm ci
 npm run build
 node bin/loopscale --help
@@ -90,10 +88,10 @@ node bin/loopscale --help
 
 ```bash
 # Once published (pinned in your project — recommended)
-npm install --save-dev loopscale
+npm install --save-dev @getloopscale/cli
 
 # Or globally
-npm install -g loopscale
+npm install -g @getloopscale/cli
 ```
 
 You also need [LoopZero](https://github.com/getloopscale/loopzero) so `loopscale deploy` can
@@ -116,6 +114,30 @@ The legacy two-step flow still works:
 loopzero build --target loop-console   # explicit build
 loopscale deploy --prebuilt              # upload only — skip auto-build
 ```
+
+## Migrating from `loopscale`
+
+This package was published as `loopscale` with a `loopscale` command. It is now
+`@getloopscale/cli` and the command is `loopscale`:
+
+```bash
+npm uninstall -g loopscale
+npm install -g @getloopscale/cli
+```
+
+An existing login keeps working. When `~/.loopscale/config.json` (or
+`$XDG_CONFIG_HOME/loopscale/config.json`) does not exist, the CLI reads the old
+`~/.loopscale/config.json` (or `$XDG_CONFIG_HOME/loopscale/config.json`) and prints a
+one-line notice on stderr. Run `loopscale login` to write the new file;
+`loopscale logout` removes both.
+
+Environment variables moved from `LOOPSCALE_*` to `LOOPSCALE_*` (`LOOPSCALE_URL`,
+`LOOPSCALE_TOKEN`, `LOOPSCALE_DASHBOARD_URL`, `LOOPSCALE_CLOUD_URL`,
+`LOOPSCALE_DEBUG`, `LOOPSCALE_API_TIMEOUT`, `LOOPSCALE_UPLOAD_TIMEOUT`,
+`LOOPSCALE_DEPLOY_TIMEOUT`, `LOOPSCALE_TRACING_ENABLED`,
+`LOOPSCALE_OTEL_ENDPOINT`, `LOOPSCALE_ENV`). The old names are still read when
+the new one is unset, with a one-line notice on stderr. Project files keep their
+names: `loopscale.yaml`, `.loopscale/services.json` and `.loopscaleignore` are unchanged.
 
 ## Commands
 
@@ -175,7 +197,7 @@ end-user CLI.)
 local directory (conflict-safe, `--dry-run`, `--exclude` globs). Wire it to Claude
 Code's `SessionStart`/`SessionEnd` hooks to pull your shared `.claude/` on session
 start and push edits on end — see
-[`integrations/claude-code/`](https://github.com/getloopscale/loop-cli/tree/develop/integrations/claude-code)
+[`integrations/claude-code/`](https://github.com/getloopscale/cli/tree/develop/integrations/claude-code)
 for the example `settings.json` and the safety notes (executable config is fenced
 out of the sync by default).
 
@@ -220,7 +242,7 @@ jobs:
     steps:
       - run: npm ci
       - uses: actions/download-artifact@v4
-      - run: npx loopscale deploy --prebuilt
+      - run: npx @getloopscale/cli deploy --prebuilt
         env:
           LOOPSCALE_TOKEN: ${{ secrets.LOOPSCALE_TOKEN }}
 ```
@@ -331,7 +353,7 @@ command.
 
 ## Roadmap
 
-`loopscale-cli` was extracted from the `loopscale` monorepo (history preserved) at M2 of
+The CLI was extracted from the `loopscale` monorepo (history preserved) at M2 of
 the platform decomposition and now ships as a standalone repo.
 
 | Area | Status |
@@ -344,7 +366,7 @@ the platform decomposition and now ships as a standalone repo.
 | Consumer-driven engine contract test (+ Pact) | **Shipped** |
 | OpenTelemetry tracing | **Shipped** |
 | Scope CLI to end-user experience (platform/operator tooling removed) | **Shipped** |
-| Publish `loopscale` to npm | Planned |
+| Publish `@getloopscale/cli` to npm | Planned |
 | TS import-boundary lint (enforce HTTP-only mechanically) | Planned |
 
 ## Status
@@ -359,8 +381,8 @@ the platform decomposition and now ships as a standalone repo.
 ## Contributing
 
 ```bash
-git clone https://github.com/getloopscale/loop-cli.git
-cd loopscale-cli
+git clone https://github.com/getloopscale/cli.git
+cd cli
 npm ci
 npm test
 ```
@@ -375,12 +397,9 @@ never import engine code).
 
 <div align="center">
 
-**If LoopScale CLI is useful to you, [give it a ⭐](https://github.com/getloopscale/loop-cli) — it's the signal that keeps the project moving.**
+**If LoopScale CLI is useful to you, [give it a ⭐](https://github.com/getloopscale/cli) — it's the signal that keeps the project moving.**
 
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.getloopscale.com/)
-[![X](https://img.shields.io/badge/X-@getloopscale-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/getloopscale)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-getloopscale-0A66C2?style=flat-square&logo=linkedin&logoColor=white)](https://linkedin.com/company/getloopscale)
 
-**Part of [LoopScale](https://getloopscale.com) — the open platform for AI agents.**
+**Part of [LoopScale](https://getloopscale.com).**
 
 </div>
