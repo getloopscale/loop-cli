@@ -448,10 +448,10 @@ describe('validateConfig', () => {
   });
 
   // ============================================================
-  // loopstacks templates validation
+  // loopscale-stacks templates validation
   // ============================================================
 
-  describe('loopstacks templates', () => {
+  describe('loopscale-stacks templates', () => {
     it('monorepo-turbo: api (server) + web (frontend) should pass', () => {
       const config: LoopScaleYaml = {
         project: 'my-app',

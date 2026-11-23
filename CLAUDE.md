@@ -1,11 +1,12 @@
-# loopscale-cli
+# LoopScale CLI
 
-Standalone `loopscale` — the CLI-first client for LoopScaleCloud (TypeScript + Commander).
+Standalone `@getloopscale/cli`, the CLI-first client for LoopScale (TypeScript + Commander).
+Published as `loopscale` with a `loopscale` bin until the LoopScale rename.
 Extracted from the `loopscale` monorepo at M2 of the decomposition (history preserved).
 
 ## What it is
 
-A thin HTTP client over the engine API. `loopscale login`, `loopscale init`, `loopscale deploy`,
+A thin HTTP client over the engine API. `loopscale login`, `loopscale deploy`,
 `loopscale status`, `loopscale logs`, etc. It shares **zero Go/engine code** — the only
 coupling to the engine is the `/api/v1` HTTP/OpenAPI contract.
 
@@ -44,7 +45,7 @@ npm run lint        # eslint
 
 ## Publishing
 
-`loopscale` (the `@loopscale` scope is unavailable on npm). `publish.yml` publishes on a
+`@getloopscale/cli` (`loopscale` before the rename). `publish.yml` publishes on a
 `v*` tag once `NPM_TOKEN` is set (owner-gated).
 
 ## Provenance
