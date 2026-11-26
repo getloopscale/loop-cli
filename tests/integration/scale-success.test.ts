@@ -47,7 +47,7 @@ describe('loopscale scale (STUB per CLAUDE.md)', () => {
 
     const tmp = mkTmpHome();
     tmpHomes.push(tmp);
-    writeFakeAuthConfig(tmp, { loopScaleUrl: server.url });
+    writeFakeAuthConfig(tmp, { loopscaleUrl: server.url });
     writeFakeLoopScaleYaml(tmp);
 
     const r = await spawnLoopScale({

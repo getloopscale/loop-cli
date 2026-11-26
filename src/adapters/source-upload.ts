@@ -29,7 +29,7 @@ async function fileBlob(filePath: string, contentType: string): Promise<Blob> {
 }
 
 /**
- * Plan B v3.1 T-B.3 (2026-06-05) — `loopScaleYamlPath` parameter renamed to
+ * Plan B v3.1 T-B.3 (2026-06-05) — `loopscaleYamlPath` parameter renamed to
  * `servicesJsonPath`; multipart form field `loopscale_yaml` renamed to
  * `services_json` per ADR D4. Caller passes the path to the
  * `.loopscale/services.json` emitted by `loopzero build` (Plan A v2.2 thin

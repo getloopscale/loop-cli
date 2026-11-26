@@ -46,7 +46,7 @@ export interface RollbackOptions {
 /**
  * The API gives a rollback's background work 15 minutes and then up to 30
  * seconds for each state change that settles the release
- * (getloopscale/loopzero#118). One extra minute covers those.
+ * (getloopscale/loop-runtime#118). One extra minute covers those.
  */
 export const ROLLBACK_DEADLINE_MS = 16 * 60 * 1000;
 const ROLLBACK_POLL_INTERVAL_MS = 5000;
@@ -121,7 +121,7 @@ export class RollbackCommand {
       return this.handleError(opts, err);
     }
     // 5. The API answers 202 `in_progress` and finishes in the background
-    // (getloopscale/loopzero#118): the rollback is accepted, not done.
+    // (getloopscale/loop-runtime#118): the rollback is accepted, not done.
     const inProgress = response.status === 'in_progress';
     if (inProgress && opts.wait === false) {
       if (opts.json) {

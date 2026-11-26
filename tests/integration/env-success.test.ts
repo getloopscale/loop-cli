@@ -58,7 +58,7 @@ describe('loopscale env list', () => {
 
     const tmp = mkTmpHome();
     tmpHomes.push(tmp);
-    writeFakeAuthConfig(tmp, { loopScaleUrl: server.url });
+    writeFakeAuthConfig(tmp, { loopscaleUrl: server.url });
     writeFakeLoopScaleYaml(tmp, { project: 'test-project' });
 
     const r = await spawnLoopScale({

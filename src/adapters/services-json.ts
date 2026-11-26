@@ -14,10 +14,10 @@ import * as path from 'path';
 import type { LoopScaleYamlApp, LoopScaleYamlResult } from './loopscale-yaml';
 
 /**
- * Where a manifest may be, relative to a directory, in lookup order. `.loopzero/` is what
- * the LoopZero framework writes; the other two are the names older builds used.
+ * Where a manifest may be, relative to a directory. `.loopzero/` is what the LoopZero
+ * framework writes.
  */
-const SERVICES_JSON_RELATIVES: readonly string[] = ['.loopzero', '.loopscale', '.loopzero'].map((dir) =>
+const SERVICES_JSON_RELATIVES: readonly string[] = ['.loopzero'].map((dir) =>
   path.join(dir, 'services.json'),
 );
 
@@ -125,7 +125,7 @@ export function parseServicesStarts(jsonContent: string): Record<string, string>
 }
 
 /**
- * loopScaleYamlFromServicesJson — converte um `.loopscale/services.json` v2 no `LoopScaleYamlResult` que os
+ * loopscaleYamlFromServicesJson — converte um `.loopscale/services.json` v2 no `LoopScaleYamlResult` que os
  * comandos consomem.
  *
  * POR QUE EXISTE (loopscale#165). `loopscale secret` (set/list/delete) resolvia o projeto SO pelo
@@ -142,7 +142,7 @@ export function parseServicesStarts(jsonContent: string): Record<string, string>
  * nao declara `project`. Um `project: ''` chegaria a API como `project=` e o erro apareceria uma
  * camada adiante, como 404 sem relacao aparente com o manifesto.
  */
-export function loopScaleYamlFromServicesJson(servicesJsonPath: string): LoopScaleYamlResult | null {
+export function loopscaleYamlFromServicesJson(servicesJsonPath: string): LoopScaleYamlResult | null {
   let parsed: {
     project?: string;
     services?: Array<{ name?: string; runtime?: string; type?: string; port?: number | null }>;

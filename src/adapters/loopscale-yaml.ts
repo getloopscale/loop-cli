@@ -45,10 +45,10 @@ export interface LoopScaleYaml {
 export const DESCRIPTOR_FILE_NAME = 'loopscale.yaml';
 
 /**
- * Every name the descriptor has had, in lookup order. The push deploy reads the same list in the
- * same order (loopzero `api/internal/github/deploy_descriptor.go`); the two must change together.
+ * The names the descriptor is looked up under, in order. The push deploy reads the same list in the
+ * same order (loop-runtime `api/internal/github/deploy_descriptor.go`); the two must change together.
  */
-export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml', 'loopscale.yaml'];
+export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml'];
 
 export interface LoopScaleYamlResult {
   path: string;
