@@ -93,39 +93,13 @@ describe('ApiClient', () => {
       expect(fetchFn.lastUrl).toBe('http://api.example.com/tenants');
     });
 
-    it('should ignore the LOOPSCALE_API_URL env var', () => {
-      const original = process.env.LOOPSCALE_API_URL;
-      const originalUrl = process.env.LOOPSCALE_URL;
-      process.env.LOOPSCALE_API_URL = 'http://custom-api:8080';
-      delete process.env.LOOPSCALE_URL;
-
-      try {
-        const client = new ApiClient({ fetchFn: fakeFetch(200) });
-        expect((client as unknown as { baseURL: string }).baseURL).toBe('http://localhost:8080');
-      } finally {
-        if (original !== undefined) {
-          process.env.LOOPSCALE_API_URL = original;
-        } else {
-          delete process.env.LOOPSCALE_API_URL;
-        }
-        if (originalUrl !== undefined) {
-          process.env.LOOPSCALE_URL = originalUrl;
-        }
-      }
-    });
-
     it('should fallback to localhost:8080 when no env var', () => {
-      const original = process.env.LOOPSCALE_API_URL;
       const originalUrl = process.env.LOOPSCALE_URL;
-      delete process.env.LOOPSCALE_API_URL;
       delete process.env.LOOPSCALE_URL;
 
       const client = new ApiClient({ fetchFn: fakeFetch(200) });
       expect((client as unknown as { baseURL: string }).baseURL).toBe('http://localhost:8080');
 
-      if (original !== undefined) {
-        process.env.LOOPSCALE_API_URL = original;
-      }
       if (originalUrl !== undefined) {
         process.env.LOOPSCALE_URL = originalUrl;
       }

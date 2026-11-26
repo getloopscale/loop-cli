@@ -41,7 +41,7 @@ describe('loopscale whoami', () => {
 
     const tmp = mkTmpHome();
     tmpHomes.push(tmp);
-    writeFakeAuthConfig(tmp, { loopScaleUrl: server.url });
+    writeFakeAuthConfig(tmp, { loopscaleUrl: server.url });
 
     const r = await spawnLoopScale({
       args: ['whoami', '--json'],

@@ -46,7 +46,7 @@ describe('TeamRemoveCommand', () => {
       const cmd = new TeamRemoveCommand(makeDeps({
         removeMember: async () => { throw new ApiError('Owner protected', 1, 409, 'OWNER_PROTECTED'); },
       }));
-      const code = await cmd.execute('loopscalewner');
+      const code = await cmd.execute('teamowner');
       expect(code).toBe(1);
     });
 
@@ -98,7 +98,7 @@ describe('TeamRemoveCommand', () => {
       const cmd = new TeamRemoveCommand(makeDeps({
         removeMember: async () => { throw new ApiError('Owner protected', 1, 409, 'OWNER_PROTECTED'); },
       }));
-      await cmd.execute('loopscalewner');
+      await cmd.execute('teamowner');
       expect(errors[0]).toBe('Cannot remove the team owner.');
     });
 

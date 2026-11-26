@@ -17,13 +17,13 @@ describe('descriptor lookup', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('names loopscale.yaml first, then the names earlier releases used', () => {
-    expect(DESCRIPTOR_FILE_NAMES).toEqual(['loopscale.yaml', 'loopzero.yaml', 'loopscale.yaml']);
+  it('names loopscale.yaml first, then loopzero.yaml', () => {
+    expect(DESCRIPTOR_FILE_NAMES).toEqual(['loopscale.yaml', 'loopzero.yaml']);
   });
 
   // The push deploy read loopzero.yaml and the CLI read only loopscale.yaml, so one project
-  // needed two copies of the same file (getloopscale/loopzero#89).
-  it.each(['loopscale.yaml', 'loopzero.yaml', 'loopscale.yaml'])('reads %s', (name) => {
+  // needed two copies of the same file (getloopscale/loop-runtime#89).
+  it.each(['loopscale.yaml', 'loopzero.yaml'])('reads %s', (name) => {
     fs.writeFileSync(path.join(root, name), descriptor('hello'));
 
     const result = findLoopScaleYaml(root, root);
@@ -33,15 +33,13 @@ describe('descriptor lookup', () => {
     expect(result?.path).toBe(path.join(root, name));
   });
 
-  it('prefers loopscale.yaml over loopzero.yaml, and loopzero.yaml over loopscale.yaml', () => {
-    fs.writeFileSync(path.join(root, 'loopscale.yaml'), descriptor('from-loopscale'));
+  it('prefers loopscale.yaml over loopzero.yaml', () => {
     fs.writeFileSync(path.join(root, 'loopzero.yaml'), descriptor('from-loopzero'));
     expect(findLoopScaleYaml(root, root)?.content.project).toBe('from-loopzero');
 
     fs.writeFileSync(path.join(root, 'loopscale.yaml'), descriptor('from-loopscale'));
     expect(findLoopScaleYaml(root, root)?.content.project).toBe('from-loopscale');
   });
-
   it('takes any name in the nearest directory before the current name further up', () => {
     const nested = path.join(root, 'apps', 'web');
     fs.mkdirSync(nested, { recursive: true });

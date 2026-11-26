@@ -332,7 +332,7 @@ describe('RollbackCommand, when the API accepts the rollback with 202', () => {
     expect(payload).toMatchObject({ status: 'completed', active_release: 'rel-old', rolled_back_release: 'rel-new' });
   });
 
-  // The API records each rollback (getloopscale/loopzero#128) and names the
+  // The API records each rollback (getloopscale/loop-runtime#128) and names the
   // record in the 202. The id is what finds it later in the console.
   describe('with the id of the rollback record', () => {
     const recorded = { ...accepted, rollback_id: 'rb-0011223344556677' };

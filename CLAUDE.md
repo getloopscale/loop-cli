@@ -49,6 +49,6 @@ npm run lint        # eslint
 
 ## Provenance
 
-Extracted at M2 (`loop-console/.claude/knowledge-base/plans/m2-extract-loopscale-cli-plan.md`),
+Extracted at M2 (`loopscale-console/.claude/knowledge-base/plans/m2-extract-loopscale-cli-plan.md`),
 history preserved via `git filter-repo`. Part of the decomposition:
-`contracts ◄── loopscale (engine) + loop-console + loopscale-cli`.
+`loopscale-contracts ◄── loopscale (engine) + loopscale-console + loopscale-cli`.

@@ -111,7 +111,7 @@ loopscale rollback                 # restore the previous release
 The legacy two-step flow still works:
 
 ```bash
-loopzero build --target loop-console   # explicit build
+loopzero build --target loopscale-console   # explicit build
 loopscale deploy --prebuilt              # upload only — skip auto-build
 ```
 
@@ -135,10 +135,10 @@ loopscale deploy --prebuilt              # upload only — skip auto-build
 | `LOOPSCALE_OTEL_ENDPOINT` | OTLP/HTTP traces endpoint | `http://localhost:4318/v1/traces` |
 | `LOOPSCALE_ENV` | `deployment.environment` trace attribute | `development` |
 
-The project descriptor is `loopscale.yaml`. A project that still has `loopzero.yaml` or
-`loopscale.yaml` keeps working: the CLI reads the first of the three it finds, in that order,
-and a push deploy does the same. `.loopscale/services.json` and `.loopscaleignore` keep the LoopZero
-names.
+The project descriptor is `loopscale.yaml`. A project that still has `loopzero.yaml` keeps
+working: the CLI reads the first of the two it finds, in that order, and a push deploy does the
+same. The LoopZero framework's manifest is read from `.loopzero/services.json`, and files listed
+in `.loopscaleignore` are left out of the upload.
 
 ## Commands
 
@@ -235,7 +235,7 @@ jobs:
   build:
     steps:
       - run: npm ci
-      - run: npx loopzero build --target loop-console
+      - run: npx loopzero build --target loopscale-console
       - uses: actions/upload-artifact@v4
         with: { path: .loopscale/services.json }
   deploy:
