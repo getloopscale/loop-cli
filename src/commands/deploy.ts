@@ -120,7 +120,7 @@ export class DeployCommand {
 
     // 3b. Check for YAML parse errors
     if (yamlResult.parseError) {
-      return exitWithError(this.deps, opts, `Invalid loopscale.yaml: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
+      return exitWithError(this.deps, opts, `Invalid ${yamlResult.fileName}: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
     }
 
     const { content: config } = yamlResult;

@@ -39,8 +39,19 @@ export interface LoopScaleYaml {
   ignore?: string[];                 // v2: glob patterns of dirs that are NOT deployable apps
 }
 
+/** The descriptor's name. `loopscale init`-style hints and error messages use it. */
+export const DESCRIPTOR_FILE_NAME = 'loopscale.yaml';
+
+/**
+ * Every name the descriptor has had, in lookup order. The push deploy reads the same list in the
+ * same order (loopzero `api/internal/github/deploy_descriptor.go`); the two must change together.
+ */
+export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml', 'loopscale.yaml'];
+
 export interface LoopScaleYamlResult {
   path: string;
+  /** Base name of `path`: which of DESCRIPTOR_FILE_NAMES was read. */
+  fileName: string;
   content: LoopScaleYaml;
   parseError?: string;
 }
@@ -158,19 +169,22 @@ export function parseLoopScaleYaml(raw: string): LoopScaleYaml {
 }
 
 /**
- * Walk up from cwd to gitRoot looking for loopscale.yaml, parse it, and return the result.
+ * Walk up from cwd to gitRoot looking for the descriptor, parse it, and return the result.
+ * In each directory the names are tried in the order of DESCRIPTOR_FILE_NAMES.
  */
 export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlResult | null {
   let dir = cwd;
   while (true) {
-    const candidate = path.join(dir, 'loopscale.yaml');
-    if (fs.existsSync(candidate)) {
+    const fileName = DESCRIPTOR_FILE_NAMES.find((name) => fs.existsSync(path.join(dir, name)));
+    if (fileName) {
+      const candidate = path.join(dir, fileName);
       const raw = fs.readFileSync(candidate, 'utf-8');
       try {
         const content = parseLoopScaleYaml(raw);
-        return { path: candidate, content };
+        return { path: candidate, fileName, content };
       } catch (e) {
-        return { path: candidate, content: { project: '', apps: {} }, parseError: (e as Error).message };
+        const parseError = (e as Error).message.replace(DESCRIPTOR_FILE_NAME, fileName);
+        return { path: candidate, fileName, content: { project: '', apps: {} }, parseError };
       }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {

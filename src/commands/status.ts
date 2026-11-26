@@ -95,7 +95,7 @@ export class StatusCommand {
         return this.exitWithError(opts, 'No loopscale.yaml found. Run: loopscale init (or pass --project <name>)', 1, 'MISSING_CONFIG');
       }
       if (yamlResult.parseError) {
-        return this.exitWithError(opts, `Invalid loopscale.yaml: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
+        return this.exitWithError(opts, `Invalid ${yamlResult.fileName}: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
       }
       project = yamlResult.content.project;
     }

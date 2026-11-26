@@ -1217,6 +1217,7 @@ describe('DeployCommand', () => {
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/project/loopscale.yaml',
           content: { project: '', apps: {} },
+          fileName: 'loopscale.yaml',
           parseError: 'unexpected token at line 1',
         }),
       });
@@ -1235,6 +1236,7 @@ describe('DeployCommand', () => {
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/project/loopscale.yaml',
           content: { project: '', apps: {} },
+          fileName: 'loopscale.yaml',
           parseError: 'invalid syntax',
         }),
       });

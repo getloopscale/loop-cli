@@ -113,6 +113,7 @@ describe('PromoteCommand', () => {
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/project/loopscale.yaml',
           content: {},
+          fileName: 'loopscale.yaml',
           parseError: 'bad yaml',
         }),
       });
