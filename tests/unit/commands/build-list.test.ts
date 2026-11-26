@@ -290,6 +290,7 @@ describe('BuildListCommand', () => {
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/app/loopscale.yaml',
           content: { project: 'test', apps: {} },
+          fileName: 'loopscale.yaml',
           parseError: 'bad yaml',
         }),
       });

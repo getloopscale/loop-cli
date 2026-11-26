@@ -127,7 +127,7 @@ export class ScaleCommand {
     }
 
     if (yamlResult.parseError) {
-      return this.exitWithError(opts, `Invalid loopscale.yaml: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
+      return this.exitWithError(opts, `Invalid ${yamlResult.fileName}: ${yamlResult.parseError}`, 1, 'INVALID_CONFIG');
     }
 
     const project = yamlResult.content.project;

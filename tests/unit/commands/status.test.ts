@@ -263,6 +263,7 @@ describe('StatusCommand', () => {
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/project/loopscale.yaml',
           content: { project: 'my-app', apps: {} },
+          fileName: 'loopscale.yaml',
           parseError: 'Invalid YAML syntax',
         }),
       });

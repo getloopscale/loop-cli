@@ -176,5 +176,5 @@ export function loopScaleYamlFromServicesJson(servicesJsonPath: string): LoopSca
     };
   }
 
-  return { path: servicesJsonPath, content: { project: parsed.project, apps } };
+  return { path: servicesJsonPath, fileName: path.basename(servicesJsonPath), content: { project: parsed.project, apps } };
 }
