@@ -20,9 +20,7 @@ import { Formatter } from './output/formatter';
 import { ensureFreshToken } from './auth/token-refresh';
 
 import { registerAuthCommands } from './register/auth';
-// Plan B v3.1 T-B.2 (2026-06-05) — `loopscale init` deleted post LoopZero-only cutover.
-// All apps must use LoopZero ≥0.5.0 + emit `.loopscale/services.json` via `loopzero build`.
-// import { registerInitCommand } from './register/init';
+import { registerInitCommand } from './register/init';
 import { registerDeployCommands } from './register/deploy';
 import { registerProjectCommands } from './register/project';
 import { registerStorageCommands } from './register/storage';
@@ -162,6 +160,7 @@ export function createProgram(): Command {
   // Register all command groups
   registerAuthCommands(deps);
   // Plan B v3.1 T-B.2 — `loopscale init` removed (LoopZero-only cutover).
+  registerInitCommand(deps);
   registerDeployCommands(deps);
   registerProjectCommands(deps);
   registerStorageCommands(deps);
