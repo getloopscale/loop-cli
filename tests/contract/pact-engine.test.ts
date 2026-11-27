@@ -33,9 +33,9 @@ describe('Pact engine contract (T2.2)', () => {
     pact = JSON.parse(raw);
   });
 
-  it('declares loopscale-cli as consumer and loopscale-engine as provider', () => {
+  it('declares loopscale-cli as consumer and loop-runtime as provider', () => {
     expect(pact.consumer.name).toBe('loopscale-cli');
-    expect(pact.provider.name).toBe('loopscale-engine');
+    expect(pact.provider.name).toBe('loop-runtime');
   });
 
   it('uses Pact specification 2.0.0', () => {

@@ -36,9 +36,9 @@ export class ValidateCommand {
 
     if (yamlResult.parseError) {
       if (opts.json) {
-        this.deps.writeTo(JSON.stringify({ valid: false, errors: [{ field: 'loopscale.yaml', message: yamlResult.parseError }], apps: 0 }));
+        this.deps.writeTo(JSON.stringify({ valid: false, errors: [{ field: yamlResult.fileName, message: yamlResult.parseError }], apps: 0 }));
       } else {
-        this.deps.writeError(`Invalid loopscale.yaml: ${yamlResult.parseError}`);
+        this.deps.writeError(`Invalid ${yamlResult.fileName}: ${yamlResult.parseError}`);
       }
       return 1;
     }
@@ -68,9 +68,9 @@ export class ValidateCommand {
         for (const e of errors) {
           this.deps.writeError(`Error: ${e.message}`);
         }
-        this.deps.writeError(`\nloopscale.yaml has ${errors.length} error(s). Fix them and try again.`);
+        this.deps.writeError(`\n${yamlResult.fileName} has ${errors.length} error(s). Fix them and try again.`);
       } else {
-        this.deps.writeTo(`loopscale.yaml is valid (${appCount} app${appCount !== 1 ? 's' : ''})`);
+        this.deps.writeTo(`${yamlResult.fileName} is valid (${appCount} app${appCount !== 1 ? 's' : ''})`);
       }
     }
 

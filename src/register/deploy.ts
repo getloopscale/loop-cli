@@ -9,15 +9,13 @@ import { DeployCommand } from '../commands/deploy';
 import { ValidateCommand } from '../commands/validate';
 import { StatusCommand } from '../commands/status';
 import { LogsCommand } from '../commands/logs';
-import { RollbackCommand } from '../commands/rollback';
+import { RollbackCommand, ROLLBACK_DEADLINE_MS } from '../commands/rollback';
 import { PromoteCommand } from '../commands/promote';
 import { CancelCommand } from '../commands/cancel';
 import { API_REQUEST_TIMEOUT_MS, DEPLOY_TIMEOUT_MS } from '../config/constants';
 import { hasGitRepo, hasUncommittedChanges, hasLockfile, getSourceIdentifier, getGitRoot, createSourceBundle, checkSensitiveFiles } from '../adapters/git';
 import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { findServicesJson } from '../adapters/services-json';
-import { resolveLoopZeroBin } from '../lib/resolve-loopzero-bin';
-import { runLoopZeroBuild } from '../lib/run-loopzero-build';
 import { cleanupFile } from '../adapters/source-bundle';
 import { uploadSource } from '../adapters/source-upload';
 import { CommandDeps } from './types';
@@ -37,15 +35,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--json', 'Output in JSON format')
     .option(
       '--services-json <path>',
-      'Path to .loopscale/services.json artifact (override for custom distDir; Plan v1.1 EC-4)',
-    )
-    .option(
-      '--skip-build',
-      'Skip auto-build of .loopscale/services.json (CI prebuilt artifact mode)',
-    )
-    .option(
-      '--prebuilt',
-      'Alias for --skip-build (Vercel parity; Plan v1.1 T5.1)',
+      'Path to a services.json manifest to upload in place of the one built from loopscale.yaml',
     )
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
@@ -73,13 +63,6 @@ export function registerDeployCommands(deps: CommandDeps): void {
         findServicesJson: (overridePath?: string) => {
           const gitRoot = getGitRoot() ?? process.cwd();
           return findServicesJson(process.cwd(), gitRoot, overridePath);
-        },
-        // Plan v1.1 T3.1 — auto-build subprocess. resolveLoopZeroBin throws
-        // LoopZeroBinaryNotFoundError when no binary found; handleError in
-        // deploy.ts routes the typed error to a friendly install hint.
-        runLoopZeroBuild: async (buildOpts) => {
-          const bin = resolveLoopZeroBin(buildOpts.cwd);
-          await runLoopZeroBuild({ loopzeroBin: bin, cwd: buildOpts.cwd, target: buildOpts.target });
         },
         hasGitRepo,
         hasUncommittedChanges,
@@ -203,7 +186,6 @@ export function registerDeployCommands(deps: CommandDeps): void {
           noCache: cmdOpts.noCache ?? false,
           // Plan v1.1 T1.1 + T5.1 — forward new opts to deploy command.
           servicesJson: cmdOpts.servicesJson,
-          skipBuild: Boolean(cmdOpts.skipBuild || cmdOpts.prebuilt),
         }),
         DEPLOY_TIMEOUT_MS + 30_000,
         'Deploy command timed out waiting for completion.',
@@ -438,6 +420,8 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--env <name>', 'Target environment', 'production')
     .option('--to <release-id>', 'Rollback to a specific release')
     .option('--yes', 'Skip confirmation prompt')
+    .option('--wait', 'Wait for the rollback to complete', true)
+    .option('--no-wait', 'Return right after the rollback is accepted')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
@@ -456,6 +440,12 @@ export function registerDeployCommands(deps: CommandDeps): void {
             body,
           );
         },
+        getActiveReleaseId: async (project: string, environment: string) => {
+          const status = await apiClient.get<{ active_release?: { id?: string } | null }>(
+            `/api/v1/projects/${encodeURIComponent(project)}/status?env=${encodeURIComponent(environment)}`,
+          );
+          return status.active_release?.id ?? null;
+        },
         // #164 — este era o ULTIMO `readline` inline sem handler de `close`: em EOF a Promise
         // nunca resolvia e o `withTimeout` abaixo surgia como "timed out. Check your connection".
         confirm: promptConfirm,
@@ -466,8 +456,10 @@ export function registerDeployCommands(deps: CommandDeps): void {
       });
 
       const exitCode = await withTimeout(
-        rollbackCmd.execute({ env: cmdOpts.env, to: cmdOpts.to, json: globalOpts.json, yes: cmdOpts.yes }),
-        API_REQUEST_TIMEOUT_MS + 10_000,
+        rollbackCmd.execute({ env: cmdOpts.env, to: cmdOpts.to, json: globalOpts.json, yes: cmdOpts.yes, wait: cmdOpts.wait }),
+        // Waiting follows the rollback to the API's own deadline; without it the
+        // command is one request.
+        cmdOpts.wait === false ? API_REQUEST_TIMEOUT_MS + 10_000 : ROLLBACK_DEADLINE_MS + API_REQUEST_TIMEOUT_MS + 10_000,
         'Rollback timed out. Check your connection and try again.',
       ).catch((err: Error) => {
         if (globalOpts.json) {

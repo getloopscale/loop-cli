@@ -12,7 +12,7 @@ import { readFileSync, existsSync } from 'fs';
 
 import { ApiClient, ApiError } from '../api/client';
 import { DoctorCommand } from '../commands/doctor';
-import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
+import { DESCRIPTOR_FILE_NAMES, findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { CommandDeps } from './types';
 
 function getCliVersion(): string {
@@ -76,8 +76,9 @@ export function registerDiagnosticsCommands(deps: CommandDeps): void {
           try {
             const result = findLoopScaleYaml(cwd, gitRoot);
             if (!result) {
-              if (existsSync(resolve(cwd, 'loopscale.yaml'))) {
-                return { exists: true, valid: false, error: 'loopscale.yaml present but could not be parsed' };
+              const present = DESCRIPTOR_FILE_NAMES.find((name) => existsSync(resolve(cwd, name)));
+              if (present) {
+                return { exists: true, valid: false, error: `${present} present but could not be parsed` };
               }
               return { exists: false, valid: false };
             }

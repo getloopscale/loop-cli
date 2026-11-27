@@ -13,14 +13,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { LoopScaleYamlApp, LoopScaleYamlResult } from './loopscale-yaml';
 
-const SERVICES_JSON_RELATIVE = path.join('.loopscale', 'services.json');
-
-// Sprint 4 plan qa-sprint4-cleanup-2026-06-25 T1.2 — cascade .loopscale/ → .loopzero/
-// closes loop-console#29.B2. loopzero v0.5.0+ writes manifests to .loopzero/services.json
-// by default (was .loopscale/services.json pre-0.5.0). Walk-up checks BOTH at each dir level,
-// preferring .loopscale/ for backward compatibility with users who built via `loopzero build --target loop-console`
-// (which still emits .loopscale/) or hand-crafted the manifest.
-const SERVICES_JSON_RELATIVE_FALLBACK = path.join('.loopzero', 'services.json');
+/**
+ * Where a manifest may be, relative to a directory. `.loopzero/` is what the LoopZero
+ * framework writes.
+ */
+const SERVICES_JSON_RELATIVES: readonly string[] = ['.loopzero'].map((dir) =>
+  path.join(dir, 'services.json'),
+);
 
 /**
  * Thrown when `--services-json <path>` was supplied but the target file does
@@ -32,7 +31,7 @@ export class ServicesJsonOverrideError extends Error {
   constructor(suppliedPath: string) {
     super(
       `--services-json ${suppliedPath}: file not found. ` +
-        'Re-run `loopzero build --target loop-console` or fix the path.',
+        'Fix the path, or drop the flag to have the manifest built from loopscale.yaml.',
     );
     this.name = 'ServicesJsonOverrideError';
   }
@@ -63,15 +62,11 @@ export function findServicesJson(
 
   let dir = cwd;
   while (true) {
-    // Sprint 4 T1.2 cascade: check .loopscale/ first (backward-compat), then .loopzero/ fallback
-    // at the SAME dir level before walking up. The first match wins.
-    const candidate = path.join(dir, SERVICES_JSON_RELATIVE);
-    if (fs.existsSync(candidate)) {
-      return { path: candidate };
-    }
-    const fallbackCandidate = path.join(dir, SERVICES_JSON_RELATIVE_FALLBACK);
-    if (fs.existsSync(fallbackCandidate)) {
-      return { path: fallbackCandidate };
+    for (const relative of SERVICES_JSON_RELATIVES) {
+      const candidate = path.join(dir, relative);
+      if (fs.existsSync(candidate)) {
+        return { path: candidate };
+      }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {
       return null;
@@ -130,7 +125,7 @@ export function parseServicesStarts(jsonContent: string): Record<string, string>
 }
 
 /**
- * loopScaleYamlFromServicesJson — converte um `.loopscale/services.json` v2 no `LoopScaleYamlResult` que os
+ * loopscaleYamlFromServicesJson — converte um `.loopscale/services.json` v2 no `LoopScaleYamlResult` que os
  * comandos consomem.
  *
  * POR QUE EXISTE (loopscale#165). `loopscale secret` (set/list/delete) resolvia o projeto SO pelo
@@ -147,7 +142,7 @@ export function parseServicesStarts(jsonContent: string): Record<string, string>
  * nao declara `project`. Um `project: ''` chegaria a API como `project=` e o erro apareceria uma
  * camada adiante, como 404 sem relacao aparente com o manifesto.
  */
-export function loopScaleYamlFromServicesJson(servicesJsonPath: string): LoopScaleYamlResult | null {
+export function loopscaleYamlFromServicesJson(servicesJsonPath: string): LoopScaleYamlResult | null {
   let parsed: {
     project?: string;
     services?: Array<{ name?: string; runtime?: string; type?: string; port?: number | null }>;
@@ -176,5 +171,5 @@ export function loopScaleYamlFromServicesJson(servicesJsonPath: string): LoopSca
     };
   }
 
-  return { path: servicesJsonPath, content: { project: parsed.project, apps } };
+  return { path: servicesJsonPath, fileName: path.basename(servicesJsonPath), content: { project: parsed.project, apps } };
 }

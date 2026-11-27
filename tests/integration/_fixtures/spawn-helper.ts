@@ -241,18 +241,18 @@ export function parseAllJsonLines(stdout: string): Record<string, unknown>[] {
  * through to the API call (which the mock server then handles).
  *
  * Written to `~/.loopscale/config.json`, the file the CLI reads. Shape:
- * `{token, loopScaleUrl, tenantId}`. Token is intentionally synthetic — mock API decides what
+ * `{token, loopscaleUrl, tenantId}`. Token is intentionally synthetic — mock API decides what
  * to do with it.
  */
 export function writeFakeAuthConfig(
   tmpHome: string,
-  overrides: { token?: string; loopScaleUrl?: string; tenantId?: string } = {},
+  overrides: { token?: string; loopscaleUrl?: string; tenantId?: string } = {},
 ): void {
   const dir = path.join(tmpHome, '.loopscale');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const cfg = {
     token: overrides.token ?? 'fake-test-token',
-    loopScaleUrl: overrides.loopScaleUrl ?? 'http://127.0.0.1:1',
+    loopscaleUrl: overrides.loopscaleUrl ?? 'http://127.0.0.1:1',
     tenantId: overrides.tenantId ?? 'tn-test',
   };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(cfg, null, 2), { mode: 0o600 });

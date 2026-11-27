@@ -28,14 +28,10 @@ function envInt(name: string, defaultValue: number): number {
  *
  * Priority: LOOPSCALE_URL > fallback.
  * Local dev: port 8080 matches the Traefik-less direct API server.
- * Dev-public cluster: set LOOPSCALE_URL=https://app-dev.getloopscale.com/engine
- * (engine REST is proxied under /engine/* on the dashboard host;
- * canonical per the QA test-scenarios doc 2026-06-21 LIVE close).
+ * Staging: set LOOPSCALE_URL=https://app.staging.getloopscale.com/engine
+ * (the engine's REST API is proxied under /engine/* on the dashboard host).
  * Standalone-multi local: set LOOPSCALE_URL=http://localhost:13001 or
  * whatever canonical local port the helmfile overlay exposes.
- *
- * Stale value `https://api-dev.getloopscale.com` does NOT resolve in DNS
- * — issue #130 lock 2026-06-21.
  */
 export const DEFAULT_API_URL_FALLBACK = 'http://localhost:8080';
 

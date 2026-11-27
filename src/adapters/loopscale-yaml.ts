@@ -20,7 +20,9 @@ export interface LoopScaleYamlAutoscaling {
 
 export interface LoopScaleYamlApp {
   path: string;
-  framework: string;
+  framework?: string;                // optional when `runtime` and `start` are declared
+  runtime?: string;                  // "node" | "python": the API builds the image from it and `start`
+  start?: string;                    // the command that runs the app
   type?: string;                     // "server" | "worker" | "frontend"
   port: number | null;
   build?: BuildStrategy;             // v2: how to build this app (default: "buildpack" if framework known)
@@ -39,8 +41,19 @@ export interface LoopScaleYaml {
   ignore?: string[];                 // v2: glob patterns of dirs that are NOT deployable apps
 }
 
+/** The descriptor's name. `loopscale init`-style hints and error messages use it. */
+export const DESCRIPTOR_FILE_NAME = 'loopscale.yaml';
+
+/**
+ * The names the descriptor is looked up under, in order. The push deploy reads the same list in the
+ * same order (loop-runtime `api/internal/github/deploy_descriptor.go`); the two must change together.
+ */
+export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml'];
+
 export interface LoopScaleYamlResult {
   path: string;
+  /** Base name of `path`: which of DESCRIPTOR_FILE_NAMES was read. */
+  fileName: string;
   content: LoopScaleYaml;
   parseError?: string;
 }
@@ -137,6 +150,8 @@ export function parseLoopScaleYaml(raw: string): LoopScaleYaml {
         path: String(cfg.path ?? '.'),
         framework: String(cfg.framework ?? 'unknown'),
         type: cfg.type != null ? String(cfg.type) : undefined,
+        ...(cfg.runtime != null ? { runtime: String(cfg.runtime) } : {}),
+        ...(cfg.start != null ? { start: String(cfg.start) } : {}),
         port: port !== null && !isNaN(port) ? port : null,
         ...(build ? { build } : {}),
         ...(dockerfile ? { dockerfile } : {}),
@@ -158,19 +173,22 @@ export function parseLoopScaleYaml(raw: string): LoopScaleYaml {
 }
 
 /**
- * Walk up from cwd to gitRoot looking for loopscale.yaml, parse it, and return the result.
+ * Walk up from cwd to gitRoot looking for the descriptor, parse it, and return the result.
+ * In each directory the names are tried in the order of DESCRIPTOR_FILE_NAMES.
  */
 export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlResult | null {
   let dir = cwd;
   while (true) {
-    const candidate = path.join(dir, 'loopscale.yaml');
-    if (fs.existsSync(candidate)) {
+    const fileName = DESCRIPTOR_FILE_NAMES.find((name) => fs.existsSync(path.join(dir, name)));
+    if (fileName) {
+      const candidate = path.join(dir, fileName);
       const raw = fs.readFileSync(candidate, 'utf-8');
       try {
         const content = parseLoopScaleYaml(raw);
-        return { path: candidate, content };
+        return { path: candidate, fileName, content };
       } catch (e) {
-        return { path: candidate, content: { project: '', apps: {} }, parseError: (e as Error).message };
+        const parseError = (e as Error).message.replace(DESCRIPTOR_FILE_NAME, fileName);
+        return { path: candidate, fileName, content: { project: '', apps: {} }, parseError };
       }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {

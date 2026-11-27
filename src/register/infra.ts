@@ -13,7 +13,7 @@ import { ConnectCommand, DisconnectCommand, type ConnectionInfo } from '../comma
 import { API_REQUEST_TIMEOUT_MS } from '../config/constants';
 import { getGitRoot } from '../adapters/git';
 import { findLoopScaleYaml, type LoopScaleYamlResult } from '../adapters/loopscale-yaml';
-import { findServicesJson, loopScaleYamlFromServicesJson } from '../adapters/services-json';
+import { findServicesJson, loopscaleYamlFromServicesJson } from '../adapters/services-json';
 import { openBrowser } from '../auth/open-browser';
 import { CommandDeps } from './types';
 
@@ -32,7 +32,7 @@ function findProjectManifest(): LoopScaleYamlResult | null {
     return legacy;
   }
   const servicesJson = findServicesJson(process.cwd(), gitRoot);
-  return servicesJson ? loopScaleYamlFromServicesJson(servicesJson.path) : null;
+  return servicesJson ? loopscaleYamlFromServicesJson(servicesJson.path) : null;
 }
 
 export function registerInfraCommands(deps: CommandDeps): void {
