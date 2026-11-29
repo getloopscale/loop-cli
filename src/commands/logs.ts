@@ -247,8 +247,7 @@ export class LogsCommand {
     }
 
     for (const entry of response.entries) {
-      const prefix = entry.step ? `[${entry.step}]` : '';
-      this.deps.writeTo(`${prefix} ${entry.content}`);
+      this.deps.writeTo(formatLogLine(entry.step, entry.content));
     }
 
     return 0;
@@ -320,9 +319,8 @@ export class LogsCommand {
           if (opts.json) {
             this.deps.writeTo(JSON.stringify(event));
           } else {
-            const prefix = event.step ? `[${event.step}]` : '';
             const ts = event.timestamp ? `${event.timestamp} ` : '';
-            this.deps.writeTo(`${ts}${prefix} ${event.line}`);
+            this.deps.writeTo(`${ts}${formatLogLine(event.step, event.line)}`);
           }
         },
         (err: Error) => {
@@ -376,4 +374,18 @@ export class LogsCommand {
     }
     return this.exitWithError(opts, 'Unexpected error. Try again later.', 3, 'UNEXPECTED_ERROR');
   }
+}
+
+// A build step reports progress as `::loop-runtime:: phase=<p> step=<s> level=<l> msg="..."`.
+// The platform reads that line; a person wants the message, under the step it names
+// rather than the container that printed it.
+const PROGRESS_MARKER = /^::loop-runtime:: .*?\bstep=(\S+) .*?\blevel=(\S+) .*?\bmsg="(.*)"\s*$/;
+
+export function formatLogLine(step: string | undefined, content: string): string {
+  const marker = PROGRESS_MARKER.exec(content);
+  if (marker) {
+    const [, markerStep, level, message] = marker;
+    return `[${markerStep}] ${level === 'error' ? 'error: ' : ''}${message}`;
+  }
+  return `${step ? `[${step}]` : ''} ${content}`;
 }
