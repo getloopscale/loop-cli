@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `loopscale sandbox list` shows the organization's sandboxes that are running or paused, with state, image, whether outbound network is open or restricted, and creation time. `loopscale sandbox kill <id>` terminates one. Both take `--json`, and both call the console root, so they work when `LOOPSCALE_URL` ends in `/engine` (#49).
 
+### Fixed
+- `loopscale login --device-flow` starts waiting for the authorization as soon as it prints the code. It used to wait for the browser opener to exit first, so on a machine where `xdg-open` does not return, authorizing in the browser had no effect and the login hung (#25).
+
 ## [0.2.0] - 2026-11-27
 
 ### Added
