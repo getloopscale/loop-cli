@@ -78,8 +78,9 @@ export async function executeDeviceCodeFlow(deps: DeviceFlowDeps): Promise<Token
   deps.writeTo(`  Code: ${authResp.user_code}`);
   deps.writeTo('');
 
-  // Step 3: Open browser automatically
-  await deps.openBrowser(browserURL);
+  // Step 3: Open browser automatically. Not awaited: polling must start whether or not the
+  // opener returns, and the URL above is what the user follows when it fails.
+  void deps.openBrowser(browserURL).catch(() => {});
   deps.writeTo('  Waiting for authentication...');
 
   // Step 4: Poll for token with RFC 8628 compliance
