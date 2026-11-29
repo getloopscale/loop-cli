@@ -656,6 +656,7 @@ export class DeployCommand {
           deploy_id: payload.deploy_id,
           status: payload.status,
           duration_seconds: payload.duration_seconds,
+          elapsed_seconds: Math.ceil((Date.now() - deployStartTime) / 1000),
           apps: payload.apps,
         };
         this.deps.writeTo(renderer.renderResult(result));
