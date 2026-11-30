@@ -1920,6 +1920,40 @@ describe('DeployCommand', () => {
   });
 
   describe('deploy.sync_failed SSE event', () => {
+    // The build had succeeded, so the build-state check that guards a dropped
+    // stream turned the reported deploy failure into exit 0.
+    it.each([
+      ['deploy.sync_failed', { deploy_id: 'd-1234', status: 'failed', reason: 'sync timeout' }],
+      ['deploy.delivery_failed', { reason: 'manifests could not be delivered to the cluster' }],
+      ['rollout.aborted', { reason: 'pod-unhealthy', message: 'pod never became ready', weight: 20 }],
+    ])('exits 3 on %s even when the build itself succeeded', async (type, data) => {
+      const deps = createMockDeps({
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
+        connectSSE: jest.fn().mockImplementation(
+          (_buildId: string, onEvent: (event: SSEEvent) => void) => {
+            onEvent({ type, data });
+            return { close: jest.fn() };
+          }
+        ),
+      });
+      const exitCode = await new DeployCommand(deps).execute({});
+      expect(exitCode).toBe(3);
+    });
+
+    it('still exits 0 when the stream drops after a build that succeeded', async () => {
+      const deps = createMockDeps({
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
+        connectSSE: jest.fn().mockImplementation(
+          (_buildId: string, onEvent: (event: SSEEvent) => void) => {
+            onEvent({ type: 'stream.error', data: { error: 'socket hang up' } });
+            return { close: jest.fn() };
+          }
+        ),
+      });
+      const exitCode = await new DeployCommand(deps).execute({});
+      expect(exitCode).toBe(0);
+    });
+
     // The API sends two events for a sync that timed out: deploy.sync_failed and
     // rollout.aborted. The first one fetches recent logs before it reports, and
     // the second was reported in that gap, so --json printed two documents.

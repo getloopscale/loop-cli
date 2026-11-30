@@ -672,4 +672,41 @@ describe('LogsCommand', () => {
       expect(captured!.since).toBeUndefined();
     });
   });
+
+  // Build steps write progress as `::loop-runtime:: phase=... step=... level=... msg="..."`,
+  // a line meant for the platform. The command printed it as it came.
+  describe('progress markers of the build steps', () => {
+    function outputOf(entries: Array<{ step: string; stream: string; content: string; timestamp: string }>) {
+      const deps = createMockDeps({
+        getLogs: jest.fn().mockResolvedValue({ build_id: 'build-abc123', status: 'SUCCEEDED', entries, total_lines: entries.length }),
+      });
+      return new LogsCommand(deps).execute({ build: 'build-abc123' }).then(() =>
+        (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n'));
+    }
+
+    it('prints the message of a marker under the step the marker names', async () => {
+      const output = await outputOf([
+        { step: 'main', stream: 'stdout', timestamp: '2026-11-29T19:30:00Z',
+          content: '::loop-runtime:: phase=install step=security-scan level=info msg="Security scan completed in 1s"' },
+      ]);
+      expect(output).toContain('[security-scan] Security scan completed in 1s');
+      expect(output).not.toContain('::loop-runtime::');
+      expect(output).not.toContain('[main]');
+    });
+
+    it('marks the message of an error marker', async () => {
+      const output = await outputOf([
+        { step: 'main', stream: 'stdout', timestamp: '2026-11-29T19:30:00Z',
+          content: '::loop-runtime:: phase=clone step=clone-repo level=error msg="The source of this build could not be downloaded"' },
+      ]);
+      expect(output).toContain('[clone-repo] error: The source of this build could not be downloaded');
+    });
+
+    it('leaves an ordinary line as it is', async () => {
+      const output = await outputOf([
+        { step: 'install-deps', stream: 'stdout', timestamp: '2026-11-29T19:30:00Z', content: 'added 12 packages' },
+      ]);
+      expect(output).toContain('[install-deps] added 12 packages');
+    });
+  });
 });

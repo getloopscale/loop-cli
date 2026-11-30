@@ -99,6 +99,7 @@ export function registerProjectCommands(deps: CommandDeps): void {
 
       const cmd = new ProjectInspectCommand({
         getToken: () => configStore.getToken(),
+        getSelf: () => accountOfToken(configStore.getToken()),
         getProject: async (projectName: string) => {
           return apiClient.get<{ id: string; name: string; team: string; created_at: string; created_by?: string }>(
             `/api/v1/projects/${encodeURIComponent(projectName)}`
@@ -154,4 +155,25 @@ export function registerProjectCommands(deps: CommandDeps): void {
         return 1;
       });
     });
+}
+
+/**
+ * Reads the account a session token was issued to, from its `sub` and `email` claims.
+ * Null for a token that is not a JWT, such as an API key, or that lacks either claim.
+ * The token is not verified here: the API does that, and this only labels output.
+ */
+export function accountOfToken(token: string | null): { id: string; email: string } | null {
+  const payload = token?.split('.')[1];
+  if (!payload) {
+    return null;
+  }
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { sub?: unknown; email?: unknown };
+    if (typeof claims.sub === 'string' && typeof claims.email === 'string' && claims.sub && claims.email) {
+      return { id: claims.sub, email: claims.email };
+    }
+  } catch {
+    // Not a JWT payload: there is no account to read from it.
+  }
+  return null;
 }

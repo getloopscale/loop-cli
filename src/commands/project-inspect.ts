@@ -18,6 +18,8 @@ interface ProjectDetail {
 export interface ProjectInspectDeps {
   getToken: () => string | null;
   getProject: (name: string) => Promise<ProjectDetail>;
+  /** The signed-in account, when the login tells who it is. */
+  getSelf?: () => { id: string; email: string } | null;
   writeTo: (msg: string) => void;
   writeError: (msg: string) => void;
 }
@@ -73,7 +75,11 @@ export class ProjectInspectCommand {
     this.deps.writeTo(`  Team:       ${project.team}`);
     this.deps.writeTo(`  Created:    ${formatDate(project.created_at)}`);
     if (project.created_by) {
-      this.deps.writeTo(`  Created by: ${project.created_by}`);
+      // The engine records the creator by account ID. The login only tells who the
+      // signed-in account is, so that is the one ID this can put a name on.
+      const self = this.deps.getSelf?.() ?? null;
+      const creator = self && self.id === project.created_by ? `${self.email} (you)` : project.created_by;
+      this.deps.writeTo(`  Created by: ${creator}`);
     }
     this.deps.writeTo('');
     this.deps.writeTo(`Manage: loopscale project list | loopscale project delete ${project.name}`);
