@@ -3,6 +3,7 @@
 
 import { EXIT_CODES } from '../lib/exit-codes';
 import { guessContentType } from '../lib/content-type';
+import { httpStatusOf } from './storage-sync';
 
 export interface StorageListResult {
   files: Array<{ path: string; size: number; content_type: string }>;
@@ -156,7 +157,8 @@ export class StorageCommand {
 
   /** Map an API error to the permanent exit-code contract (Rule 4). */
   private mapError(err: unknown): number {
-    const status = (err as { status?: number })?.status;
+    // The binary helpers set .status; the ApiClient throws ApiError with .statusCode (#52).
+    const status = httpStatusOf(err);
     const message = (err as Error)?.message ?? 'Storage request failed';
     if (status === 401 || status === 403) {
       this.deps.writeError('Access denied. Ensure your API key carries the storage scope (storage:read / storage:write).');
