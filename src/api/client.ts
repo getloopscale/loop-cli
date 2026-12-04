@@ -27,6 +27,42 @@ const RETRY_BASE_DELAY_MS = 1000;
 /** Jitter ±10% added to backoff to avoid thundering-herd retry storms. */
 const RETRY_JITTER_PCT = 0.1;
 
+/** Longest wait a server's Retry-After can ask for before the CLI uses its own backoff. */
+const RETRY_AFTER_CAP_MS = 30_000;
+
+/** Methods that are idempotent by definition (RFC 9110 §9.2.2), so a repeat cannot act twice. */
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS']);
+
+/**
+ * Whether a failed attempt may be sent again (#12). An idempotent method, or a request with an
+ * Idempotency-Key the server deduplicates, repeats on every transient failure. Any other request
+ * repeats only when the failure shows the server did not act on it: 429, 503 with Retry-After,
+ * or a refused connection. After a timeout, a reset or a 502/504 the server may already have
+ * acted, and a repeated rollback would go back one release more.
+ */
+function mayRepeat(
+  method: string,
+  headers: Record<string, string>,
+  failure: { status: number; retryAfter: boolean } | { network: 'refused' | 'other' },
+): boolean {
+  const safe =
+    IDEMPOTENT_METHODS.has(method.toUpperCase()) ||
+    Object.keys(headers).some((h) => h.toLowerCase() === 'idempotency-key');
+  if ('network' in failure) return safe || failure.network === 'refused';
+  if (!RETRYABLE_STATUS_CODES.has(failure.status)) return false;
+  if (safe) return true;
+  return failure.status === 429 || (failure.status === 503 && failure.retryAfter);
+}
+
+/** The wait a Retry-After header asks for, in seconds or as an HTTP date; undefined if absent. */
+function retryAfterMs(value: string | null | undefined, nowMs: number): number | undefined {
+  if (value === null || value === undefined || value.trim() === '') return undefined;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - nowMs;
+  if (!Number.isFinite(ms)) return undefined;
+  return Math.min(Math.max(0, ms), RETRY_AFTER_CAP_MS);
+}
+
 /** CLI version for User-Agent header. */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version: CLI_VERSION } = require('../../package.json');
@@ -238,9 +274,13 @@ export class ApiClient {
     const bodyStr = body !== undefined ? JSON.stringify(body) : undefined;
 
     let lastError: ApiError | Error | undefined;
+    let serverDelayMs: number | undefined;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
-      if (attempt > 0) {
+      if (attempt > 0 && serverDelayMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, serverDelayMs));
+        serverDelayMs = undefined;
+      } else if (attempt > 0) {
         // T-06: exponential backoff with ±10% jitter to avoid thundering-herd.
         // Attempts 1..5 → 1s, 2s, 4s, 8s, 16s (±10%).
         const base = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
@@ -286,9 +326,13 @@ export class ApiClient {
             throw apiError;
           }
 
-          // Only retry on transient server errors (502, 503, 504)
-          if (RETRYABLE_STATUS_CODES.has(res.status) && attempt < this.maxRetries) {
+          const retryAfter = retryAfterMs(res.headers?.get?.('Retry-After'), Date.now());
+          if (
+            attempt < this.maxRetries &&
+            mayRepeat(method, headers, { status: res.status, retryAfter: retryAfter !== undefined })
+          ) {
             lastError = apiError;
+            serverDelayMs = retryAfter;
             continue;
           }
 
@@ -302,15 +346,8 @@ export class ApiClient {
         return (await res.json()) as T;
       } catch (err) {
         if (err instanceof ApiError) {
-          // Already mapped — if not retryable, throw immediately
-          if (!RETRYABLE_STATUS_CODES.has(err.statusCode)) {
-            throw err;
-          }
-          lastError = err;
-          if (attempt >= this.maxRetries) {
-            throw err;
-          }
-          continue;
+          // Mapped above and already judged by mayRepeat: it reached here to be thrown.
+          throw err;
         }
 
         // Network errors (ECONNRESET, ECONNREFUSED, etc.) — retry
@@ -321,7 +358,8 @@ export class ApiClient {
           err.name === 'TimeoutError'
         );
 
-        if (isNetworkError && attempt < this.maxRetries) {
+        const network = err instanceof Error && err.message.includes('ECONNREFUSED') ? 'refused' : 'other';
+        if (isNetworkError && attempt < this.maxRetries && mayRepeat(method, headers, { network })) {
           lastError = err as Error;
           continue;
         }
