@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `loopscale logs` prints the message of a build progress line under the step it belongs to, such as `[security-scan] Security scan completed in 1s`, where it printed the raw `::loop-runtime:: phase=... msg="..."` line.
 - `loopscale project inspect` shows your email in "Created by" for a project you created. It showed the account ID.
 - `loopscale login --device-flow` starts waiting for the authorization as soon as it prints the code. It used to wait for the browser opener to exit first, so on a machine where `xdg-open` does not return, authorizing in the browser had no effect and the login hung (#25).
+- `loopscale storage stat`, `list`, `delete` and `share` exit 4 with a message about the storage scope when the API refuses the key (401 or 403), and exit 1 with "File not found." on a 404. They exited 5 with "Storage is temporarily unavailable", because the error from the API client keeps the HTTP status in another field (#52).
 
 ## [0.2.0] - 2026-11-27
 

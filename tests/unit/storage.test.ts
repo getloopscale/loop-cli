@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2025-2026 The LoopScale Authors
 
+import { ApiError } from '../../src/api/client';
 import { StorageCommand, StorageDeps } from '../../src/commands/storage';
 
 describe('StorageCommand', () => {
@@ -89,5 +90,18 @@ describe('StorageCommand', () => {
     const deps = createDeps({ list: jest.fn().mockRejectedValue(err) });
     const code = await new StorageCommand(deps).execute('list', {});
     expect(code).toBe(5);
+  });
+
+  // The API client throws ApiError, which carries the HTTP status in statusCode, not status (#52).
+  it.each([
+    [403, 4, 'scope'],
+    [401, 4, 'scope'],
+    [404, 1, 'File not found.'],
+  ])('maps an ApiError with HTTP %i from the client to exit code %i', async (statusCode, exitCode, message) => {
+    const err = new ApiError('request failed', 1, statusCode);
+    const deps = createDeps({ stat: jest.fn().mockRejectedValue(err) });
+    const code = await new StorageCommand(deps).execute('stat', { path: 'a.txt' });
+    expect(code).toBe(exitCode);
+    expect(deps.writeError).toHaveBeenCalledWith(expect.stringContaining(message));
   });
 });
