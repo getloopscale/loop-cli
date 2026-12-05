@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 //
 // T1.2 (CHG-2026-04-29-DOGFOOD) — Exit code contract test fork-based.
