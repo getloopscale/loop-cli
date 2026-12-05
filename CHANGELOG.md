@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `loopscale sandbox list` shows the organization's sandboxes that are running or paused, with state, image, whether outbound network is open or restricted, and creation time. `loopscale sandbox kill <id>` terminates one. Both take `--json`, and both call the console root, so they work when `LOOPSCALE_URL` ends in `/engine` (#49).
+- `loopscale sandbox list` shows the organization's sandboxes that are running or paused, with state, image, whether outbound network is open or restricted, and creation time. `loopscale sandbox kill <id>` terminates one. Both take `--json`, and both call the console root, so they work when `LOOPSCALE_URL` ends in `/engine` (#49). A kill whose answer was lost and that the CLI sent again reports the sandbox terminated, where the second attempt found it already gone (#54).
 
 ### Fixed
 - `loopscale deploy` exits 3 when the server reports that the deploy failed. It exited 0 whenever the build had succeeded, so a sync timeout printed "Deploy failed" and a CI script carried on as if the deploy were live.

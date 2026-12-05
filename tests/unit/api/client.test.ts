@@ -442,6 +442,37 @@ describe('ApiClient', () => {
       expect(calls).toHaveLength(1);
     });
 
+    it('takes a 404 on a repeated DELETE as the delete the lost answer already made', async () => {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        if (calls.length === 1) timeout();
+        return status(404)();
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.del('/v1/sandboxes/sb-1');
+      expect(calls).toHaveLength(2);
+    });
+
+    it('reports a 404 after a DELETE the server refused with 429 as not found', async () => {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        return calls.length === 1 ? status(429, { 'Retry-After': '0' })() : status(404)();
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.del('/v1/sandboxes/sb-1')).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it('still reports a 404 on the first DELETE as not found', async () => {
+      const { fetchFn } = failing(status(404));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.del('/v1/sandboxes/sb-1')).rejects.toMatchObject({ statusCode: 404 });
+    });
+
     it('repeats a POST refused with 429, after the Retry-After the server sent', async () => {
       const { calls, fetchFn } = failing(status(429, { 'Retry-After': '0' }));
       const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });

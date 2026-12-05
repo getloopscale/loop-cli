@@ -288,6 +288,9 @@ export class ApiClient {
 
     let lastError: ApiError | Error | undefined;
     let serverDelayMs: number | undefined;
+    // Whether an earlier attempt may have reached the server and acted: a timeout, a dropped
+    // connection or a 502/504. A 429, a 503 with Retry-After or a refused connection did not.
+    let mayHaveActed = false;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       if (attempt > 0 && serverDelayMs !== undefined) {
@@ -329,6 +332,12 @@ export class ApiClient {
             }
           }
 
+          // A DELETE repeated after a lost answer finds the resource gone: the earlier attempt
+          // made the delete the caller asked for, so this is its success, not a missing resource.
+          if (res.status === 404 && mayHaveActed && method.toUpperCase() === 'DELETE') {
+            return undefined as T;
+          }
+
           const apiError = this.mapError(res.status, errorBody);
 
           // Sprint 8 v3.2 / CHG-002a / D-7: MAINTENANCE_MODE is operator-initiated
@@ -346,6 +355,7 @@ export class ApiClient {
           ) {
             lastError = apiError;
             serverDelayMs = retryAfter;
+            mayHaveActed ||= !(res.status === 429 || (res.status === 503 && retryAfter !== undefined));
             continue;
           }
 
@@ -374,6 +384,7 @@ export class ApiClient {
         const network = connectionRefused(err) ? 'refused' : 'other';
         if (isNetworkError && attempt < this.maxRetries && mayRepeat(method, headers, { network })) {
           lastError = err as Error;
+          mayHaveActed ||= network !== 'refused';
           continue;
         }
 
