@@ -19,6 +19,8 @@ export interface DeployResult {
   deploy_id: string;
   status: string;
   duration_seconds: number;
+  /** Seconds the command waited, from the build submit to the terminal event. */
+  elapsed_seconds?: number;
   apps: AppResult[];
 }
 
@@ -235,11 +237,13 @@ export class DeployRenderer {
 // Red Team loop-console#84 closure — format the deploy total so the
 // number matches lived experience. Sums the max build duration across
 // apps (builds run in parallel — sum would double-count) with the
-// post-build phase. When no app reports build_duration_seconds, falls
-// back to the post-build phase alone (legacy behavior).
+// post-build phase. When no app reports build_duration_seconds, the post-build
+// phase alone would undercount, so the total is the time the command waited
+// (elapsed_seconds) whenever that is the longer of the two.
 //
 // Output shape examples:
-//   "104s"                      — no build duration available
+//   "104s"                      — no build duration, nothing waited longer
+//   "3m 14s"                    — no build duration, the command waited 194s
 //   "13m 42s (build 11m 58s)"   — build dominates total
 //   "1m 44s (build 0s)"         — cached / no rebuild
 export function formatDeployTotal(result: DeployResult): string {
@@ -252,7 +256,8 @@ export function formatDeployTotal(result: DeployResult): string {
     }
   }
   if (maxBuild <= 0) {
-    return `${postBuild}s`;
+    const elapsed = Math.max(0, result.elapsed_seconds || 0);
+    return elapsed > postBuild ? humanizeSeconds(elapsed) : `${postBuild}s`;
   }
   const total = postBuild + maxBuild;
   return `${humanizeSeconds(total)} (build ${humanizeSeconds(maxBuild)})`;

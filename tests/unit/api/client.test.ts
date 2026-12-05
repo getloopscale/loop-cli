@@ -366,4 +366,122 @@ describe('ApiClient', () => {
       expect(callCount).toBe(1);
     });
   });
+
+  // #12: a POST is not idempotent. Repeating it after a timeout or a 502/504, when the server
+  // may already have acted, ran a rollback twice and went back one release too many.
+  describe('retry only what is safe to repeat', () => {
+    const ok = { ok: true, status: 202, headers: new Headers(), json: async () => ({ ok: true }) } as Response;
+    function failing(first: () => Response | never) {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        return calls.length === 1 ? first() : ok;
+      };
+      return { calls, fetchFn };
+    }
+    const timeout = () => {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    };
+    const status = (code: number, headers: Record<string, string> = {}) => () =>
+      ({ ok: false, status: code, headers: new Headers(headers), json: async () => ({}) }) as Response;
+
+    it('does not repeat a POST without Idempotency-Key after a timeout', async () => {
+      const { calls, fetchFn } = failing(timeout);
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.post('/api/v1/projects/p/rollback', { environment: 'production' })).rejects.toThrow();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('does not repeat a POST without Idempotency-Key after a 502 or a 504', async () => {
+      for (const code of [502, 504]) {
+        const { calls, fetchFn } = failing(status(code));
+        const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+        await expect(client.post('/api/v1/projects/p/rollback', {})).rejects.toThrow();
+        expect(calls).toHaveLength(1);
+      }
+    });
+
+    it('repeats a POST that carries an Idempotency-Key after a timeout', async () => {
+      const { calls, fetchFn } = failing(timeout);
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.post('/api/v1/builds', {}, { 'Idempotency-Key': 'k-1' });
+      expect(calls).toHaveLength(2);
+    });
+
+    it('repeats a GET after a timeout', async () => {
+      const { calls, fetchFn } = failing(timeout);
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.get('/api/v1/projects');
+      expect(calls).toHaveLength(2);
+    });
+
+    // Node's fetch throws TypeError('fetch failed') and keeps the socket error in `cause`.
+    const fetchFailed = (code: string) => () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+    };
+
+    it('repeats a POST without Idempotency-Key when the connection was refused', async () => {
+      const { calls, fetchFn } = failing(fetchFailed('ECONNREFUSED'));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.post('/api/v1/projects/p/rollback', {});
+      expect(calls).toHaveLength(2);
+    });
+
+    it('does not repeat a POST without Idempotency-Key when the connection dropped', async () => {
+      const { calls, fetchFn } = failing(fetchFailed('ECONNRESET'));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.post('/api/v1/projects/p/rollback', {})).rejects.toThrow();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('takes a 404 on a repeated DELETE as the delete the lost answer already made', async () => {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        if (calls.length === 1) timeout();
+        return status(404)();
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.del('/v1/sandboxes/sb-1');
+      expect(calls).toHaveLength(2);
+    });
+
+    it('reports a 404 after a DELETE the server refused with 429 as not found', async () => {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        return calls.length === 1 ? status(429, { 'Retry-After': '0' })() : status(404)();
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.del('/v1/sandboxes/sb-1')).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it('still reports a 404 on the first DELETE as not found', async () => {
+      const { fetchFn } = failing(status(404));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.del('/v1/sandboxes/sb-1')).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it('repeats a POST refused with 429, after the Retry-After the server sent', async () => {
+      const { calls, fetchFn } = failing(status(429, { 'Retry-After': '0' }));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      const started = Date.now();
+      await client.post('/api/v1/projects/p/rollback', {});
+      expect(calls).toHaveLength(2);
+      // The backoff alone waits about a second; Retry-After: 0 asks for no wait.
+      expect(Date.now() - started).toBeLessThan(500);
+    });
+  });
 });

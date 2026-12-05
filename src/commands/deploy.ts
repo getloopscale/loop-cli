@@ -520,14 +520,16 @@ export class DeployCommand {
         }, DEPLOY_TIMEOUT_MS);
       };
 
-      const finish = async (exitCode: number): Promise<void> => {
+      const finish = async (exitCode: number, reportedByServer = false): Promise<void> => {
         if (resolved) return;
         resolved = true;
         clearTimeout(activityTimeout);
 
         // BLOCKER-1: On stream-related failures, verify actual build state.
         // Plan T1.2 D3 — use EXIT_CODES + state-mapper instead of literals.
-        if (exitCode === EXIT_CODES.DEPLOY_FAILED && this.deps.getBuildStatus) {
+        // A failure the server reported is final: the build may well have
+        // succeeded, and its state says nothing about the deploy that failed.
+        if (exitCode === EXIT_CODES.DEPLOY_FAILED && !reportedByServer && this.deps.getBuildStatus) {
           try {
             const buildStatus = await this.deps.getBuildStatus(buildResult.build_id);
             exitCode = buildStateToExitCode(buildStatus.status);
@@ -619,7 +621,7 @@ export class DeployCommand {
     selectedApps: string[],
     deployStartTime: number,
     renderer: DeployRenderer,
-    finish: (exitCode: number) => void,
+    finish: (exitCode: number, reportedByServer?: boolean) => void,
   ): Promise<boolean> {
     if (event.type === 'deploy.completed') {
       const payload = event.data as DeployCompletedPayload;
@@ -656,6 +658,7 @@ export class DeployCommand {
           deploy_id: payload.deploy_id,
           status: payload.status,
           duration_seconds: payload.duration_seconds,
+          elapsed_seconds: Math.ceil((Date.now() - deployStartTime) / 1000),
           apps: payload.apps,
         };
         this.deps.writeTo(renderer.renderResult(result));
@@ -718,7 +721,7 @@ export class DeployCommand {
       } else {
         this.deps.writeError(userMessage);
       }
-      finish(3);
+      finish(3, true);
       return true;
     }
 
@@ -751,7 +754,7 @@ export class DeployCommand {
       } else {
         this.deps.writeError(userMessage);
       }
-      finish(3);
+      finish(3, true);
       return true;
     }
 
@@ -807,7 +810,7 @@ export class DeployCommand {
         this.deps.writeError(userMessage);
         this.deps.writeError(`Run: loopscale logs --build ${buildResult.build_id}`);
       }
-      finish(3);
+      finish(3, true);
       return true;
     }
 

@@ -68,6 +68,47 @@ describe('Device Code Flow', () => {
     expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('ABCD-1234'));
   });
 
+  it('polls for the token while the browser opener has not returned', async () => {
+    // loop-cli#25. The flow awaited the opener before the first poll; where xdg-open does not
+    // exit, authorising in the browser had no effect and the login hung.
+    const fetchFn = mockFetch({
+      '/v1/auth/device/authorize': [{
+        status: 200,
+        body: { device_code: 'dc-1', user_code: 'ABCD', verification_uri: 'http://localhost:4455/device', expires_in: 300, interval: 1 },
+      }],
+      '/v1/auth/device/token': [{
+        status: 200,
+        body: { access_token: 'at-1', refresh_token: 'rt-1', token_type: 'bearer', expires_in: 3600 },
+      }],
+    });
+    const writeTo = jest.fn();
+    const deps = createMockDeps({ fetchFn, writeTo, openBrowser: jest.fn(() => new Promise<void>(() => {})) });
+
+    const result = await Promise.race([
+      executeDeviceCodeFlow(deps),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ]);
+
+    expect(result).toEqual(expect.objectContaining({ access_token: 'at-1' }));
+    expect(writeTo).toHaveBeenCalledWith(expect.stringContaining('Waiting for authentication'));
+  });
+
+  it('keeps going when the browser opener rejects', async () => {
+    const fetchFn = mockFetch({
+      '/v1/auth/device/authorize': [{
+        status: 200,
+        body: { device_code: 'dc-1', user_code: 'ABCD', verification_uri: 'http://localhost:4455/device', expires_in: 300, interval: 1 },
+      }],
+      '/v1/auth/device/token': [{
+        status: 200,
+        body: { access_token: 'at-1', refresh_token: 'rt-1', token_type: 'bearer', expires_in: 3600 },
+      }],
+    });
+    const deps = createMockDeps({ fetchFn, openBrowser: jest.fn().mockRejectedValue(new Error('no display')) });
+
+    await expect(executeDeviceCodeFlow(deps)).resolves.toEqual(expect.objectContaining({ access_token: 'at-1' }));
+  });
+
   it('should fail when device authorize fails', async () => {
     const fetchFn = mockFetch({
       '/v1/auth/device/authorize': [{ status: 500, body: {} }],

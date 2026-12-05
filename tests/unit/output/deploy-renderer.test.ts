@@ -460,4 +460,30 @@ describe('DeployRenderer', () => {
       expect(out).not.toContain('Deploy completed in 104s');
     });
   });
+
+  // The engine reports only the post-build phase in duration_seconds and, today, no build
+  // duration per app. A deploy that took three minutes then read "Deploy completed in 9s".
+  describe('deploy total without a build duration from the server', () => {
+    it('shows the time the command waited when it is longer than the reported phase', () => {
+      const result: DeployResult = {
+        deploy_id: 'd-1',
+        status: 'success',
+        duration_seconds: 9,
+        elapsed_seconds: 194,
+        apps: [{ name: 'app', status: 'deployed', url: 'https://x' }],
+      };
+      expect(formatDeployTotal(result)).toBe('3m 14s');
+    });
+
+    it('keeps the server figures when an app reports its build duration', () => {
+      const result: DeployResult = {
+        deploy_id: 'd-1',
+        status: 'success',
+        duration_seconds: 97,
+        elapsed_seconds: 3,
+        apps: [{ name: 'api', status: 'deployed', url: 'https://x', build_duration_seconds: 45 }],
+      };
+      expect(formatDeployTotal(result)).toBe('2m 22s (build 45s)');
+    });
+  });
 });

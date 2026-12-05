@@ -208,4 +208,23 @@ describe('ProjectInspectCommand', () => {
       }
     });
   });
+
+  // The engine records who created a project by account ID, which the command printed raw.
+  describe('who created the project', () => {
+    const creator = 'de570f7a-b203-4493-af83-56f33e23cf26';
+    const project = async () => ({ id: 'p-1', name: 'my-api', team: 'tn-1', created_at: '2026-01-15T00:00:00Z', created_by: creator });
+
+    it('names the signed-in account when it created the project', async () => {
+      const cmd = new ProjectInspectCommand(makeDeps({ getProject: project, getSelf: () => ({ id: creator, email: 'ana@example.com' }) }));
+      await cmd.execute('my-api');
+      expect(output.join('\n')).toContain('Created by: ana@example.com (you)');
+      expect(output.join('\n')).not.toContain(creator);
+    });
+
+    it('keeps the account ID when someone else created the project', async () => {
+      const cmd = new ProjectInspectCommand(makeDeps({ getProject: project, getSelf: () => ({ id: 'someone-else', email: 'ana@example.com' }) }));
+      await cmd.execute('my-api');
+      expect(output.join('\n')).toContain(`Created by: ${creator}`);
+    });
+  });
 });

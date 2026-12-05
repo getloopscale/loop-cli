@@ -166,12 +166,13 @@ end-user CLI.)
 </details>
 
 <details>
-<summary><b>Resources</b> — projects, teams, environments, domains, builds, secrets</summary>
+<summary><b>Resources</b> — projects, teams, environments, domains, builds, secrets, sandboxes</summary>
 
 | Command | Description |
 |---|---|
 | `loopscale project` | Manage projects |
 | `loopscale team` | Manage team members |
+| `loopscale sandbox list` / `kill <id>` | See and terminate code sandboxes |
 | `loopscale env` | Manage environments |
 | `loopscale domain` | Manage custom domains |
 | `loopscale build` | Manage builds |
@@ -352,10 +353,10 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Pre-release** (`v0.2.0`). The CLI is feature-complete for the core
+> **Pre-release** (`v0.3.0`). The CLI is feature-complete for the core
 > deploy → stream → rollback flow, with the exit-code and `--json` contracts in
-> place and a consumer-driven contract test against the engine API. It is **not
-> yet published to npm** — run from source for now. We don't claim it ready for
+> place and a consumer-driven contract test against the engine API. It is
+> published to npm as `loopscale` (`npm install -g loopscale`). We don't claim it ready for
 > production yet: that bar stays unchecked until backed by sustained real-world
 > usage evidence.
 
