@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `loopscale sandbox list` shows the organization's sandboxes that are running or paused, with state, image, whether outbound network is open or restricted, and creation time. `loopscale sandbox kill <id>` terminates one. Both take `--json`, and both call the console root, so they work when `LOOPSCALE_URL` ends in `/engine` (#49).
+- `loopscale sandbox list` shows the organization's sandboxes that are running or paused, with state, image, whether outbound network is open or restricted, and creation time. `loopscale sandbox kill <id>` terminates one. Both take `--json`, and both call the console root, so they work when `LOOPSCALE_URL` ends in `/engine` (#49). A kill whose answer was lost and that the CLI sent again reports the sandbox terminated, where the second attempt found it already gone (#54).
 
 ### Fixed
 - `loopscale deploy` exits 3 when the server reports that the deploy failed. It exited 0 whenever the build had succeeded, so a sync timeout printed "Deploy failed" and a CI script carried on as if the deploy were live.
@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `loopscale project inspect` shows your email in "Created by" for a project you created. It showed the account ID.
 - `loopscale login --device-flow` starts waiting for the authorization as soon as it prints the code. It used to wait for the browser opener to exit first, so on a machine where `xdg-open` does not return, authorizing in the browser had no effect and the login hung (#25).
 - `loopscale storage stat`, `list`, `delete` and `share` exit 4 with a message about the storage scope when the API refuses the key (401 or 403), and exit 1 with "File not found." on a 404. They exited 5 with "Storage is temporarily unavailable", because the error from the API client keeps the HTTP status in another field (#52).
-- A command that sends a POST without an `Idempotency-Key`, such as `loopscale rollback`, no longer sends it again after a timeout, a dropped connection or a 502/504, when the server may already have acted. A rollback repeated that way went back one release too many. A refusal with 429, or 503 with `Retry-After`, is still retried, and the CLI now waits the time `Retry-After` asks for (#12).
+- A command that sends a POST without an `Idempotency-Key`, such as `loopscale rollback`, no longer sends it again after a timeout, a dropped connection or a 502/504, when the server may already have acted. A rollback repeated that way went back one release too many. A refusal with 429, or 503 with `Retry-After`, is still retried, and so is a request whose connection the server refused; the CLI now waits the time `Retry-After` asks for (#12).
 
 ## [0.2.0] - 2026-11-27
 
