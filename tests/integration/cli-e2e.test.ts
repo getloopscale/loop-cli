@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 //
 // Audit gap M01 #22 (active-execution-plan §6.E.1): these live-API smoke tests

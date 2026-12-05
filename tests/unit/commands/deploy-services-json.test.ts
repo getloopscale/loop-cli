@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 //
 // Plan v1.1 T1.2 (loopscale-cli-vercel-like-ux) — deploy command consumes
