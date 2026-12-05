@@ -54,6 +54,19 @@ function mayRepeat(
   return failure.status === 429 || (failure.status === 503 && failure.retryAfter);
 }
 
+/**
+ * Whether the server refused the connection, so it never saw the request. Node's fetch throws
+ * TypeError('fetch failed') and keeps the socket error, with its code, in `cause`.
+ */
+function connectionRefused(err: unknown): boolean {
+  for (let e: unknown = err; e instanceof Error; e = e.cause) {
+    if ((e as NodeJS.ErrnoException).code === 'ECONNREFUSED' || e.message.includes('ECONNREFUSED')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The wait a Retry-After header asks for, in seconds or as an HTTP date; undefined if absent. */
 function retryAfterMs(value: string | null | undefined, nowMs: number): number | undefined {
   if (value === null || value === undefined || value.trim() === '') return undefined;
@@ -358,7 +371,7 @@ export class ApiClient {
           err.name === 'TimeoutError'
         );
 
-        const network = err instanceof Error && err.message.includes('ECONNREFUSED') ? 'refused' : 'other';
+        const network = connectionRefused(err) ? 'refused' : 'other';
         if (isNetworkError && attempt < this.maxRetries && mayRepeat(method, headers, { network })) {
           lastError = err as Error;
           continue;

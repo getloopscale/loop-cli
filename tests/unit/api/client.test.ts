@@ -421,6 +421,27 @@ describe('ApiClient', () => {
       expect(calls).toHaveLength(2);
     });
 
+    // Node's fetch throws TypeError('fetch failed') and keeps the socket error in `cause`.
+    const fetchFailed = (code: string) => () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+    };
+
+    it('repeats a POST without Idempotency-Key when the connection was refused', async () => {
+      const { calls, fetchFn } = failing(fetchFailed('ECONNREFUSED'));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await client.post('/api/v1/projects/p/rollback', {});
+      expect(calls).toHaveLength(2);
+    });
+
+    it('does not repeat a POST without Idempotency-Key when the connection dropped', async () => {
+      const { calls, fetchFn } = failing(fetchFailed('ECONNRESET'));
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.post('/api/v1/projects/p/rollback', {})).rejects.toThrow();
+      expect(calls).toHaveLength(1);
+    });
+
     it('repeats a POST refused with 429, after the Retry-After the server sent', async () => {
       const { calls, fetchFn } = failing(status(429, { 'Retry-After': '0' }));
       const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
