@@ -298,7 +298,7 @@ Where LoopScale CLI fits among deploy CLIs:
 
 | | **LoopScale CLI** | Vercel CLI | Railway CLI | Fly.io `flyctl` | Heroku CLI |
 |---|---|---|---|---|---|
-| Open source | ✅ Apache-2.0 | ❌ | ✅ MIT | ✅ Apache-2.0 | ✅ (deprecated OSS) |
+| Open source | ❌ | ❌ | ✅ MIT | ✅ Apache-2.0 | ✅ (deprecated OSS) |
 | Self-hostable control plane | ✅ (operator-provisioned) | ❌ (managed) | ❌ (managed) | ❌ (managed) | ❌ (managed) |
 | Primary language | **TypeScript** | TypeScript | Rust | Go | TypeScript |
 | Zero-config deploy | ✅ `loopscale` | ✅ `vercel` | ✅ `railway up` | partial (`fly launch`) | ❌ (git push) |
