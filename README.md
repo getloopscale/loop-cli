@@ -7,9 +7,8 @@
 The CLI-first deploy client for **LoopScale** — authenticate, build, upload, and
 stream a deploy from your terminal or CI. A thin HTTP client over the engine's
 REST API: scriptable exit codes, stable `--json` output, zero-config deploys.
-Apache-2.0.
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-7C3AED?style=flat-square)](./LICENSE)
+[![License](https://img.shields.io/badge/license-proprietary-7C3AED?style=flat-square)](./LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Tests](https://img.shields.io/badge/tests-1%2C300%2B%20passing-brightgreen?style=flat-square)](#testing)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
@@ -375,7 +374,7 @@ never import engine code).
 
 ## License
 
-[Apache-2.0](./LICENSE) — Copyright 2025-2026 [getloopscale.com](https://getloopscale.com). See [NOTICE](./NOTICE) for third-party attributions.
+Proprietary. All rights reserved. See [LICENSE](./LICENSE). Third-party attributions are in [NOTICE](./NOTICE).
 
 <div align="center">
 
