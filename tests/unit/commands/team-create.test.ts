@@ -70,7 +70,7 @@ describe('TeamCreateCommand', () => {
   });
 
   it('passes the plan limit refusal through, with its limit and upgrade address, and returns 3', async () => {
-    const refusal = 'Plan limit reached: Pro allows 3 teams (current: 3). Upgrade your plan at https://app.getloopscale.com/settings/billing to continue. See https://app.getloopscale.com/settings/billing to change your plan.';
+    const refusal = 'Plan limit reached: Pro allows 3 teams (current: 3). Upgrade your plan at https://app.getloopscale.com/settings/billing to continue.';
     const cmd = new TeamCreateCommand(makeDeps({
       createTeam: async () => { throw new ApiError(refusal, 3, 402, 'PLAN_LIMIT_EXCEEDED'); },
     }));
