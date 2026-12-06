@@ -78,7 +78,7 @@ export class TeamCreateCommand {
       this.deps.writeTo(JSON.stringify({ ok: true, team }));
     } else {
       this.deps.writeTo(`Created team "${team.display_name}" (${team.slug}).`);
-      this.deps.writeTo(`Switch to it with: loopscale team switch ${team.slug}`);
+      this.deps.writeTo(`Switch to it with: loopscale team switch ${team.id}`);
     }
     return EXIT_CODES.SUCCESS;
   }

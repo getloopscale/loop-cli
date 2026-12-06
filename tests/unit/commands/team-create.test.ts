@@ -4,7 +4,7 @@
 import { ApiError } from '../../../src/api/client';
 import { TeamCreateCommand, TeamCreateDeps } from '../../../src/commands/team-create';
 
-const created = { id: 'ten_2', slug: 'research', display_name: 'Research', account_id: 'acc_1' };
+const created = { id: 'tn-0f3a9c2e7b', slug: 'research', display_name: 'Research', account_id: 'acc_1' };
 
 describe('TeamCreateCommand', () => {
   let output: string[];
@@ -36,7 +36,8 @@ describe('TeamCreateCommand', () => {
     expect(code).toBe(0);
     expect(sent).toEqual(['Research']);
     expect(output.join('\n')).toContain('Created team "Research" (research).');
-    expect(output.join('\n')).toContain('loopscale team switch research');
+    // team switch takes the tenant id, not the slug (loop-runtime authhttp.SwitchTeam).
+    expect(output.join('\n')).toContain('loopscale team switch tn-0f3a9c2e7b');
   });
 
   it('prints the created team as JSON with --json', async () => {
