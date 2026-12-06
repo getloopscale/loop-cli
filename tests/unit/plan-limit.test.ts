@@ -57,6 +57,14 @@ describe('Plan Limit (402) Handling', () => {
       expect(error.message).toBe('Cost cap reached. See https://getloopscale.com/pricing to change your plan.');
     });
 
+    it('does not repeat the upgrade address the server message already gives', () => {
+      const refusal = 'Plan limit reached: Pro allows 3 teams (current: 3). ' +
+        'Upgrade your plan at https://app.getloopscale.com/settings/billing to continue.';
+      const error = ApiError.fromHttpStatus(402, refusal, 'PLAN_LIMIT_EXCEEDED', 'https://app.getloopscale.com/settings/billing');
+
+      expect(error.message).toBe(refusal);
+    });
+
     it('ignores an upgrade URL that is neither a path nor http(s)', () => {
       process.env.LOOPSCALE_DASHBOARD_URL = 'https://app.staging.getloopscale.com';
       const error = ApiError.fromHttpStatus(402, 'Plan limit reached.', 'PLAN_LIMIT_EXCEEDED', 'javascript:alert(1)');

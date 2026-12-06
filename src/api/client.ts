@@ -146,8 +146,10 @@ export class ApiError extends Error {
     }
     if (status === 402) {
       const refusal = serverMessage || 'Plan limit reached. Upgrade your plan to continue.';
+      const where = planUpgradeUrl(upgradeUrl);
+      // The console's refusals already name the address; saying it twice reads as a glitch.
       return new ApiError(
-        `${refusal} See ${planUpgradeUrl(upgradeUrl)} to change your plan.`,
+        refusal.includes(where) ? refusal : `${refusal} See ${where} to change your plan.`,
         3, status, serverCode ?? 'PLAN_LIMIT_EXCEEDED',
       );
     }

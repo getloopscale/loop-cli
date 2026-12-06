@@ -7,15 +7,50 @@ import { TeamAddCommand } from '../commands/team-add';
 import { TeamRemoveCommand } from '../commands/team-remove';
 import { TeamRoleCommand } from '../commands/team-role';
 import { TeamSwitchCommand } from '../commands/team-switch';
-import { API_REQUEST_TIMEOUT_MS } from '../config/constants';
+import { TeamCreateCommand, type CreatedTeam } from '../commands/team-create';
+import { API_REQUEST_TIMEOUT_MS, stripEngineSuffix } from '../config/constants';
 import { CommandDeps } from './types';
 
 export function registerTeamCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, cloudUrl, handleUnauthorized, withTimeout } = deps;
 
   const teamCmd = program
     .command('team')
-    .description('Manage team members');
+    .description('Manage teams and their members');
+
+  teamCmd
+    .command('create <name>')
+    .description('Create a team in your account (owner or admin of the account)')
+    .action(async (name: string) => {
+      const globalOpts = getGlobalOpts();
+      // The route lives on the console root, like the sandbox routes, so it works when
+      // LOOPSCALE_URL ends in /engine.
+      const consoleClient = new ApiClient({
+        baseURL: stripEngineSuffix(cloudUrl),
+        token: configStore.getToken() ?? undefined,
+        onUnauthorized: handleUnauthorized,
+      });
+
+      const cmd = new TeamCreateCommand({
+        getToken: () => configStore.getToken(),
+        createTeam: async (teamName: string) => consoleClient.post<CreatedTeam>('/v1/account/teams', { name: teamName }),
+        writeTo,
+        writeError,
+      });
+
+      process.exitCode = await withTimeout(
+        cmd.execute(name, { json: globalOpts.json }),
+        API_REQUEST_TIMEOUT_MS + 10_000,
+        'Team create timed out. The team may exist already: check the console before running the command again.',
+      ).catch((err: Error) => {
+        if (globalOpts.json) {
+          writeTo(JSON.stringify({ code: 'TEAM_CREATE_TIMEOUT', error: err.message, exit_code: 3 }));
+        } else {
+          writeError(err.message);
+        }
+        return 3;
+      });
+    });
 
   teamCmd
     .command('list')
