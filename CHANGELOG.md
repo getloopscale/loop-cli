@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 
 - `loopscale team create <name>` creates a team in your account through the console, which lets the owner or an admin of the account do it, up to the number of teams the plan allows. Over the limit it exits 3 with the console's refusal, which names the limit, the usage and where to upgrade. It calls the console root, so it works when `LOOPSCALE_URL` ends in `/engine`, and takes `--json`. (getloopscale/loop-console#487)
