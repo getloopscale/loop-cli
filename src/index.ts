@@ -10,7 +10,7 @@ process.on('warning', (warning) => {
   }
 });
 
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 import { initTracing, shutdownTracing, getTracer, SpanStatusCode } from './tracing';
 
 import { ConfigStore } from './config/store';
@@ -266,48 +266,65 @@ export function createProgram(): Command {
 
 export const program = createProgram();
 
-if (require.main === module) {
-  // Initialize OTel tracing (opt-in via LOOPSCALE_TRACING_ENABLED=true).
+/**
+ * Runs the CLI with tracing around it. Both entry points call this: bin/loopscale, which npm
+ * installs as the `loopscale` command, and `node dist/index.js`. The bin used to call
+ * program.parseAsync itself, so the installed command never traced (#69).
+ *
+ * The root span names the command and nothing else: the command line can hold credentials
+ * (`login --token`), and it used to go out whole as `loopscale.cli.args` (#70).
+ *
+ * Resolves or rejects as program.parseAsync does, after the spans are flushed, so the caller
+ * keeps its own error handling.
+ */
+export async function run(cli: Command, argv: string[]): Promise<void> {
+  throwInsteadOfExiting(cli);
   initTracing();
-
-  process.on('beforeExit', async () => {
-    await shutdownTracing();
-  });
-
-  // F-03 (CHG-2026-04-29-DOGFOOD T1.2) — exitOverride já é configurado em
-  // createProgram() com tratamento granular de codes de parse error.
-  // Removido o `program.exitOverride()` placeholder que sobrescrevia esse
-  // tratamento sem preservar o exit code 1 para usage errors.
-
-  // Root span wrapping the entire CLI command execution.
-  const commandName = process.argv.slice(2).find(a => !a.startsWith('-')) ?? 'unknown';
-  const tracer = getTracer();
-  tracer.startActiveSpan('loopscale.cli.command', (rootSpan) => {
-    rootSpan.setAttribute('loopscale.cli.command_name', commandName);
-    rootSpan.setAttribute('loopscale.cli.args', process.argv.slice(2).join(' '));
-
-    program.parseAsync(process.argv)
-      .then(() => {
-        rootSpan.end();
-      })
-      .catch((err: unknown) => {
-        const isJSON = process.argv.includes('--json');
-        const message = err instanceof Error ? err.message : String(err);
-        const exitCode = (err as { exitCode?: number }).exitCode || 1;
-
-        rootSpan.setStatus({ code: SpanStatusCode.ERROR, message });
-        rootSpan.end();
-
-        if (isJSON) {
-          process.stdout.write(JSON.stringify({
-            error: message,
-            exit_code: exitCode,
-            code: 'COMMAND_VALIDATION_ERROR',
-          }) + '\n');
-        } else {
-          process.stderr.write(`Error: ${message}\n`);
+  try {
+    await getTracer().startActiveSpan('loopscale.cli.command', async (rootSpan) => {
+      rootSpan.setAttribute('loopscale.cli.command_name', commandNameOf(cli, argv));
+      try {
+        await cli.parseAsync(argv);
+      } catch (err: unknown) {
+        // Help, version and usage errors: Commander has already written its output, and the
+        // error carries the exit code it would have passed to process.exit.
+        if (err instanceof CommanderError) {
+          process.exitCode = err.exitCode;
+          if (err.exitCode !== 0) rootSpan.setStatus({ code: SpanStatusCode.ERROR, message: err.code });
+          return;
         }
-        process.exitCode = exitCode;
-      });
+        rootSpan.setStatus({ code: SpanStatusCode.ERROR, message: err instanceof Error ? err.name : 'Error' });
+        throw err;
+      } finally {
+        rootSpan.end();
+      }
+    });
+  } finally {
+    await shutdownTracing();
+  }
+}
+
+/**
+ * Commander leaves through process.exit on help, version and usage errors, which skips the
+ * flush in run(). Subcommands do not inherit createProgram's override, which is set after they
+ * are registered. Here every command throws a CommanderError instead, and run() turns it back
+ * into the same exit code.
+ */
+function throwInsteadOfExiting(cmd: Command): void {
+  cmd.exitOverride();
+  cmd.commands.forEach(throwInsteadOfExiting);
+}
+
+/** The first argument when it names a known command, else "unknown". Never a free value. */
+function commandNameOf(cli: Command, argv: string[]): string {
+  const first = argv.slice(2).find((a) => !a.startsWith('-'));
+  const known = cli.commands.some((c) => c.name() === first || c.aliases().includes(first ?? ''));
+  return first !== undefined && known ? first : 'unknown';
+}
+
+if (require.main === module) {
+  run(program, process.argv).catch((err: unknown) => {
+    process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
   });
 }
