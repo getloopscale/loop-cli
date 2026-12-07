@@ -9,17 +9,18 @@
  * Graceful degradation: if collector is unreachable, spans are silently dropped.
  */
 
-import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
-import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { BatchSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { Resource } from '@opentelemetry/resources';
+import { resourceFromAttributes } from '@opentelemetry/resources';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { trace, SpanStatusCode } from '@opentelemetry/api';
+import { context, propagation, trace, SpanStatusCode } from '@opentelemetry/api';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version: CLI_VERSION } = require('../../package.json');
 
-let provider: NodeTracerProvider | null = null;
+let provider: TracerProvider | null = null;
 
 /**
  * Returns true if tracing is enabled via LOOPSCALE_TRACING_ENABLED=true.
@@ -39,7 +40,7 @@ export function initTracing(): void {
 
   const endpoint = process.env.LOOPSCALE_OTEL_ENDPOINT || 'http://localhost:4318/v1/traces';
 
-  const resource = new Resource({
+  const resource = resourceFromAttributes({
     [ATTR_SERVICE_NAME]: 'loopscale-cli',
     [ATTR_SERVICE_VERSION]: CLI_VERSION,
     'deployment.environment': process.env.LOOPSCALE_ENV || 'development',
@@ -50,12 +51,18 @@ export function initTracing(): void {
     timeoutMillis: 2000,
   });
 
-  provider = new NodeTracerProvider({ resource });
-  provider.addSpanProcessor(new BatchSpanProcessor(exporter, {
-    maxQueueSize: 512,
-    scheduledDelayMillis: 1000,
+  provider = new TracerProvider({
+    resource,
+    spanProcessors: [new BatchSpanProcessor({ exporter, maxQueueSize: 512, scheduledDelayMillis: 1000 })],
+  });
+  // The SDK 1.x NodeTracerProvider.register() installed these two. Without the context manager
+  // a span started inside another loses its parent; without the propagator no traceparent
+  // reaches the API.
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  propagation.setGlobalPropagator(new CompositePropagator({
+    propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
   }));
-  provider.register();
+  trace.setGlobalTracerProvider(provider);
 }
 
 /**
@@ -66,6 +73,10 @@ export async function shutdownTracing(): Promise<void> {
   if (provider) {
     await provider.shutdown().catch(() => { /* ignore shutdown errors */ });
     provider = null;
+    // The API keeps the first global it is given; releasing them lets initTracing run again.
+    trace.disable();
+    propagation.disable();
+    context.disable();
   }
 }
 
