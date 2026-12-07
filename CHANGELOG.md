@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-07
+
 ### Security
 
 - `tar` moves to 8.0.2 and `js-yaml` to 4.3.2. The CLI shipped `tar` 7.5.13, with one CRITICAL and 17 HIGH advisories, which builds the upload bundle in `deploy`, and `js-yaml` 4.1.1, with three HIGH ones, which reads `loopscale.yaml`. (#74)

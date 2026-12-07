@@ -1,6 +1,6 @@
 {
   "name": "loopscale",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "CLI-first deploys for LoopScale: one command from monorepo to running service.",
   "keywords": [
     "cli",
