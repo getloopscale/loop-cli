@@ -9,7 +9,7 @@ only what a contributor needs hands-on.
 ```bash
 git clone https://github.com/getloopscale/loop-cli.git
 cd cli
-npm ci          # Node >= 20
+npm ci          # Node >= 22.15
 npm run build   # tsc
 npm test        # jest (unit + integration + contract)
 npm run lint    # eslint
