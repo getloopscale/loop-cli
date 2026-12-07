@@ -23,7 +23,22 @@ function productionPackages(): Array<[string, { version: string; engines?: { nod
     .filter(([key, entry]) => key !== '' && !entry.dev);
 }
 
+// The lowest version of a production dependency that carries the fix for a HIGH or CRITICAL
+// advisory. tar 7.5.13 had one CRITICAL and 17 HIGH, js-yaml 4.1.1 three HIGH (#74).
+const ADVISORY_FLOORS: Record<string, string> = {
+  tar: '8.0.2',
+  'js-yaml': '4.3.2',
+};
+
 describe('dependency health', () => {
+  it('installs no production dependency below its advisory floor', () => {
+    const below = productionPackages()
+      .map(([key, entry]) => [key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length), entry.version] as const)
+      .filter(([name, version]) => ADVISORY_FLOORS[name] && semver.lt(version, ADVISORY_FLOORS[name]))
+      .map(([name, version]) => `${name}@${version} < ${ADVISORY_FLOORS[name]}`);
+    expect(below).toEqual([]);
+  });
+
   it('installs no package npm marks deprecated', () => {
     const installed = productionPackages()
       .map(([key, entry]) => `${key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length)}@${entry.version}`)
