@@ -2,9 +2,9 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { injectTraceContext } from '../../../src/tracing/propagation';
-import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
-import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
-import { trace, propagation } from '@opentelemetry/api';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { context, trace, propagation } from '@opentelemetry/api';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 
 describe('injectTraceContext', () => {
@@ -31,19 +31,22 @@ describe('injectTraceContext', () => {
   });
 
   describe('with active TracerProvider', () => {
-    let provider: NodeTracerProvider;
+    let provider: TracerProvider;
     let exporter: InMemorySpanExporter;
 
     beforeEach(() => {
       exporter = new InMemorySpanExporter();
-      provider = new NodeTracerProvider();
-      provider.addSpanProcessor(new SimpleSpanProcessor(exporter));
-      provider.register();
+      provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+      context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
       propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+      trace.setGlobalTracerProvider(provider);
     });
 
     afterEach(async () => {
       await provider.shutdown();
+      trace.disable();
+      propagation.disable();
+      context.disable();
     });
 
     it('injects traceparent header when span is active', () => {

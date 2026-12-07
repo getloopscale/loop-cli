@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+### Changed
+
+- The CLI now needs Node 22.15 or later, up from Node 20, which reached its end of life in April 2026. The OpenTelemetry trace SDK it moved to requires it. (#67)
+
+### Fixed
+
+- Installing the CLI no longer warns that four OpenTelemetry packages are deprecated: tracing now uses `@opentelemetry/sdk-trace` 3.x and the OTLP exporter 0.302. (#67)
+- `LOOPSCALE_TRACING_ENABLED=true` now traces the installed `loopscale` command. The command npm installs never started tracing, and runs that ended in help, a version or a usage error left before their spans were sent. (#69)
+
+### Security
+
+- The command span no longer records the command line. It sent every argument to the trace collector, a `login --token` value included; it now carries only the name of a known command. (#70)
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

@@ -11,7 +11,7 @@ REST API: scriptable exit codes, stable `--json` output, zero-config deploys.
 [![License](https://img.shields.io/badge/license-proprietary-7C3AED?style=flat-square)](./LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Tests](https://img.shields.io/badge/tests-1%2C300%2B%20passing-brightgreen?style=flat-square)](#testing)
-[![Node](https://img.shields.io/badge/node-%E2%89%A520-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522.15-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Commander](https://img.shields.io/badge/Commander.js-12-555?style=flat-square)](https://github.com/tj/commander.js)
 [![npm](https://img.shields.io/badge/npm-loopscale-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/loopscale)
 [![Status](https://img.shields.io/badge/status-pre--release-orange?style=flat-square)](#status)
@@ -71,7 +71,7 @@ fast to install, and decoupled from the platform's internals.
 
 ## Quickstart
 
-LoopScale CLI runs on **Node ≥ 20**. It is **pre-release**; until it is published to
+LoopScale CLI runs on **Node ≥ 22.15**. It is **pre-release**; until it is published to
 npm you can run it from source.
 
 ```bash
@@ -352,7 +352,7 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Pre-release** (`v0.4.0`). The CLI is feature-complete for the core
+> **Pre-release** (`v0.5.0`). The CLI is feature-complete for the core
 > deploy → stream → rollback flow, with the exit-code and `--json` contracts in
 > place and a consumer-driven contract test against the engine API. It is
 > published to npm as `loopscale` (`npm install -g loopscale`). We don't claim it ready for

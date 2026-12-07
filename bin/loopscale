@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { program } = require('../dist/index.js');
+const { program, run } = require('../dist/index.js');
 
 let settled = false;
 const keepAlive = setInterval(() => {}, 1000);
@@ -13,8 +13,8 @@ const watchdog = setTimeout(() => {
   clearInterval(keepAlive);
 }, watchdogMs);
 
-program
-  .parseAsync(process.argv)
+// run() wraps the command in its trace span and flushes it before settling (#69).
+run(program, process.argv)
   .catch((err) => {
     process.stderr.write(`Error: ${err.message}\n`);
     process.exitCode = 1;
