@@ -355,11 +355,12 @@ export function registerDeployCommands(deps: CommandDeps): void {
           return { close: () => client.close() };
         },
         // Beta Logs Gate Criterion 3 — runtime SSE stream with --app filter.
-        streamRuntimeLogs: (project, env, app, onLine, onError, onClose) => {
+        streamRuntimeLogs: (project, env, app, onLine, onError, onClose, since) => {
           const token = configStore.getToken();
           const params = new URLSearchParams();
           params.set('env', env);
           if (app) params.set('app', app);
+          if (since) params.set('since', since);
           const streamUrl = `${apiUrl}/api/v1/projects/${encodeURIComponent(project)}/logs/stream?${params.toString()}`;
           const client = new SSEClient({
             url: streamUrl,
@@ -378,6 +379,8 @@ export function registerDeployCommands(deps: CommandDeps): void {
             onError,
             onClose,
           });
+          // Without connect() no request is sent and the command waits forever (#78).
+          client.connect().catch(onError);
           return { close: () => client.close() };
         },
         writeTo,

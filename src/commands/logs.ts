@@ -50,6 +50,8 @@ export type StreamRuntimeLogsFn = (
   onLine: (event: StreamLogEvent) => void,
   onError: (err: Error) => void,
   onClose: () => void,
+  /** The `--since` window, passed to the API as is; omitted, the API picks its default. */
+  since?: string,
 ) => { close: () => void };
 
 /**
@@ -259,10 +261,11 @@ export class LogsCommand {
         this.exitWithError(opts, 'Runtime log streaming is not available in this build.', 1, 'STREAM_UNAVAILABLE'),
       );
     }
-    const yaml = this.deps.findLoopScaleYaml();
-    if (!yaml?.content?.project) {
+    // --project names the project the same way it does for build logs.
+    const project = opts.project || this.deps.findLoopScaleYaml()?.content?.project;
+    if (!project) {
       return Promise.resolve(
-        this.exitWithError(opts, 'No loopscale.yaml found. Run from a project directory.', 1, 'MISSING_CONFIG'),
+        this.exitWithError(opts, 'No loopscale.yaml found. Run from a project directory, or pass --project <name>.', 1, 'MISSING_CONFIG'),
       );
     }
     const env = opts.env ?? 'production';
@@ -271,7 +274,7 @@ export class LogsCommand {
     return new Promise<number>((resolve) => {
       let streamErrored = false;
       const stream = this.deps.streamRuntimeLogs!(
-        yaml.content.project!,
+        project,
         env,
         app,
         (event: StreamLogEvent) => {
@@ -289,6 +292,7 @@ export class LogsCommand {
         () => {
           resolve(streamErrored ? 3 : 0);
         },
+        opts.since,
       );
 
       const cleanup = () => {

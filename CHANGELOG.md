@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `loopscale logs --runtime` now shows what the app logs. It never opened the stream, so it printed nothing and waited until it was killed. It also honours `--since` and `--project` now, which runtime mode ignored. (#78)
+
 ## [0.5.1] - 2026-12-07
 
 ### Security
