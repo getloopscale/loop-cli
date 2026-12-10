@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `loopscale deploy` now sends each app's `healthcheck` from `services.json`, `loopscale.yaml` or `loopzero.yaml` with the build. It never did, so the platform probed `/health` and an app that answers elsewhere never became ready. A path the platform would refuse (one that does not start with `/`, has a space or a character outside visible ASCII, or runs past 512 characters) now stops the deploy before the upload, and `loopscale validate` reports it. (#82)
+
 ## [0.5.2] - 2026-12-10
 
 ### Fixed

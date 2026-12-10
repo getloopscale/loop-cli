@@ -354,4 +354,14 @@ describe('parseLoopScaleYaml', () => {
     const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n    runtime: node\n    start: node server.js\n');
     expect(result.apps.web).toMatchObject({ runtime: 'node', start: 'node server.js', port: 8080 });
   });
+
+  it('keeps the healthcheck of an app', () => {
+    const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n    runtime: node\n    start: node server.js\n    healthcheck: /ready\n');
+    expect(result.apps.web.healthcheck).toBe('/ready');
+  });
+
+  it('leaves the healthcheck out when the app declares none', () => {
+    const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n');
+    expect(result.apps.web).not.toHaveProperty('healthcheck');
+  });
 });

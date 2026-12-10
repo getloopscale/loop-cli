@@ -125,6 +125,28 @@ export function parseServicesStarts(jsonContent: string): Record<string, string>
 }
 
 /**
+ * parseServicesHealthchecks extracts the `healthcheck` path per service, the path the
+ * API probes for readiness (loop-runtime #404). A value the API would refuse is kept, so
+ * the deploy can name it and stop before the upload. Malformed JSON yields an empty map.
+ */
+export function parseServicesHealthchecks(jsonContent: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(jsonContent) as {
+      services?: Array<{ name?: string; healthcheck?: unknown }>;
+    };
+    for (const s of parsed.services ?? []) {
+      if (s.name && s.healthcheck != null && s.healthcheck !== '') {
+        out[s.name] = String(s.healthcheck);
+      }
+    }
+  } catch {
+    // malformed JSON → empty map
+  }
+  return out;
+}
+
+/**
  * loopscaleYamlFromServicesJson — converte um `.loopscale/services.json` v2 no `LoopScaleYamlResult` que os
  * comandos consomem.
  *

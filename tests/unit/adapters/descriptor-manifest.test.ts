@@ -57,4 +57,18 @@ describe('manifestFromDescriptor', () => {
       manifestFromDescriptor({ project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node' } } }),
     ).toThrow(/App 'web' declares no start command/);
   });
+
+  it('writes the healthcheck the descriptor declares, and /health when it declares none', () => {
+    const manifest = manifestFromDescriptor({
+      project: 'hello',
+      apps: {
+        web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js', healthcheck: '/' },
+        api: { path: '.', port: 8000, runtime: 'python', start: 'python main.py' },
+      },
+    });
+    expect(manifest.services.map((s) => [s.name, s.healthcheck])).toEqual([
+      ['web', '/'],
+      ['api', '/health'],
+    ]);
+  });
 });
