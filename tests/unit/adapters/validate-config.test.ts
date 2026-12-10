@@ -1127,4 +1127,28 @@ describe('validateConfig', () => {
     const { errors } = validateConfig(config, dir);
     expect(errors.map((e) => e.field)).toContain('apps.web.start');
   });
+
+  it('accepts a healthcheck and does not warn that it is unknown', () => {
+    const dir = tmpDir();
+    const config = {
+      project: 'hello',
+      apps: { web: { path: '.', port: 8080, framework: 'express', healthcheck: '/ready' } },
+    } as LoopScaleYaml;
+    const { errors, warnings } = validateConfig(config, dir);
+    expect(errors).toHaveLength(0);
+    expect(warnings.join(' ')).not.toMatch(/healthcheck/);
+  });
+
+  it.each([
+    ['an app built from a framework', { path: '.', port: 8080, framework: 'express', healthcheck: 'health' }],
+    ['an app built from a runtime', { path: '.', port: 8080, runtime: 'node', start: 'node server.js', healthcheck: 'health' }],
+  ])('refuses a healthcheck that is not a path, for %s', (_label, app) => {
+    const dir = tmpDir();
+    const config = { project: 'hello', apps: { web: app } } as unknown as LoopScaleYaml;
+    const { errors } = validateConfig(config, dir);
+    const error = errors.find((e) => e.field === 'apps.web.healthcheck');
+    expect(error?.message).toBe(
+      `App 'web': healthcheck must be an HTTP path starting with '/', got "health". Set it to the path your server answers with 200, such as /health.`,
+    );
+  });
 });

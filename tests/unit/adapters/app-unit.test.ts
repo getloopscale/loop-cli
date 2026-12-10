@@ -212,4 +212,9 @@ describe('normalizeApps', () => {
     expect(units).toHaveLength(1);
     expect(units[0].name).toBe('api');
   });
+
+  it('carries the declared healthcheck, and leaves it empty when there is none', () => {
+    expect(normalizeApp('web', { path: '.', port: 8080, healthcheck: '/ready' }).healthcheck).toBe('/ready');
+    expect(normalizeApp('web', { path: '.', port: 8080 }).healthcheck).toBe('');
+  });
 });

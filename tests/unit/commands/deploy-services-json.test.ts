@@ -276,3 +276,104 @@ describe('T3.1a — deploy carries services.json runtime into the build payload'
     expect(warned).not.toMatch(/no services\.json runtime/i);
   });
 });
+
+// getloopscale/loop-cli#82: the API probes the path each app declares as `healthcheck`
+// (loop-runtime #404). A deploy must carry it from the manifest or the descriptor, and
+// refuse a path the API would answer with 400 INVALID_HEALTHCHECK before uploading.
+describe('deploy carries each app healthcheck into the build request', () => {
+  let tmpRoot: string;
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-hc-'));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  function manifestWith(services: Array<Record<string, unknown>>): string {
+    const file = path.join(tmpRoot, 'services.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 2, project: 'hello', services }));
+    return file;
+  }
+
+  const descriptorApps = {
+    web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' },
+  };
+
+  it('sends the healthcheck services.json declares', async () => {
+    const submitBuild = jest.fn().mockResolvedValue({ build_id: 'b1', stream_url: '/s' });
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({ path: '/project/loopscale.yaml', content: { project: 'hello', apps: descriptorApps } }),
+      findServicesJson: jest.fn().mockReturnValue({
+        path: manifestWith([{ name: 'web', runtime: 'node', start: 'node server.js', healthcheck: '/' }]),
+      }),
+      submitBuild,
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: true });
+
+    expect(exit).toBe(0);
+    expect(submitBuild.mock.calls[0][0].apps[0].healthcheck).toBe('/');
+  });
+
+  it('sends the healthcheck the descriptor declares when the project ships no services.json', async () => {
+    const submitBuild = jest.fn().mockResolvedValue({ build_id: 'b1', stream_url: '/s' });
+    let uploaded: { services: Array<{ healthcheck: string }> } | null = null;
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopzero.yaml',
+        fileName: 'loopzero.yaml',
+        content: { project: 'hello', apps: { web: { ...descriptorApps.web, healthcheck: '/ready' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      uploadSource: jest.fn().mockImplementation(async (_bundle: string, manifestPath: string) => {
+        uploaded = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+        return { commit_sha: 'sha', apps: ['web'] };
+      }),
+      submitBuild,
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: true });
+
+    expect(exit).toBe(0);
+    expect(submitBuild.mock.calls[0][0].apps[0].healthcheck).toBe('/ready');
+    expect(uploaded!.services[0].healthcheck).toBe('/ready');
+  });
+
+  it('sends no healthcheck when neither file declares one', async () => {
+    const submitBuild = jest.fn().mockResolvedValue({ build_id: 'b1', stream_url: '/s' });
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({ path: '/project/loopscale.yaml', content: { project: 'hello', apps: descriptorApps } }),
+      findServicesJson: jest.fn().mockReturnValue({
+        path: manifestWith([{ name: 'web', runtime: 'node', start: 'node server.js' }]),
+      }),
+      submitBuild,
+    });
+
+    await new DeployCommand(deps).execute({ env: 'production', json: true });
+
+    expect(submitBuild.mock.calls[0][0].apps[0].healthcheck).toBeUndefined();
+  });
+
+  it('refuses a services.json healthcheck the API would refuse, before uploading', async () => {
+    const uploadSource = jest.fn();
+    const writeError = jest.fn();
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({ path: '/project/loopscale.yaml', content: { project: 'hello', apps: descriptorApps } }),
+      findServicesJson: jest.fn().mockReturnValue({
+        path: manifestWith([{ name: 'web', runtime: 'node', start: 'node server.js', healthcheck: 'health' }]),
+      }),
+      uploadSource,
+      writeError,
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production' });
+
+    expect(exit).toBe(1);
+    expect(uploadSource).not.toHaveBeenCalled();
+    const said = writeError.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(said).toContain(
+      `App 'web': invalid healthcheck in services.json: healthcheck must be an HTTP path starting with '/', got "health". Set it to the path your server answers with 200, such as /health.`,
+    );
+  });
+});

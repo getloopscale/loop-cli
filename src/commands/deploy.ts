@@ -7,7 +7,8 @@ import {
   MAX_BUNDLE_SIZE_BYTES,
 } from '../config/constants';
 import { normalizeApps } from '../adapters/app-unit';
-import { parseServicesRuntimes, parseServicesStarts } from '../adapters/services-json';
+import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts } from '../adapters/services-json';
+import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
 import { getTracer, SpanStatusCode } from '../tracing';
@@ -228,6 +229,9 @@ export class DeployCommand {
       const servicesJsonContent = fs.readFileSync(servicesJsonResult.path, 'utf-8');
       const runtimeByName = parseServicesRuntimes(servicesJsonContent);
       const startByName = parseServicesStarts(servicesJsonContent);
+      // A manifest built from the descriptor already carries the descriptor's healthcheck,
+      // or /health in its place; reading it back would only turn "none" into "/health".
+      const healthcheckByName = generatedManifestPath === null ? parseServicesHealthchecks(servicesJsonContent) : {};
       const unmatched: string[] = [];
       for (const unit of appUnits) {
         const rt = runtimeByName[unit.name];
@@ -239,6 +243,10 @@ export class DeployCommand {
         const st = startByName[unit.name];
         if (st) {
           unit.start = st;
+        }
+        const hc = healthcheckByName[unit.name];
+        if (hc !== undefined) {
+          unit.healthcheck = hc;
         }
       }
       // F-dom-1 (review polish): warn EARLY when an app has no matching
@@ -256,6 +264,17 @@ export class DeployCommand {
     } catch {
       // non-fatal — services.json was re-validated on upload; empty runtime
       // fails closed clearly at build time (D4)
+    }
+
+    // getloopscale/loop-cli#82: the API answers 400 INVALID_HEALTHCHECK after the upload for
+    // a path it cannot probe. The descriptor's values were checked by validateConfig; the
+    // manifest's are checked here, before anything leaves the machine.
+    const healthcheckErrors = appUnits.flatMap((unit) => {
+      const problem = healthcheckProblem(unit.healthcheck);
+      return problem === null ? [] : [`App '${unit.name}': invalid healthcheck in services.json: ${problem}. ${HEALTHCHECK_HINT}`];
+    });
+    if (healthcheckErrors.length > 0) {
+      return exitWithError(this.deps, opts, healthcheckErrors.join('\n'), 1, 'INVALID_HEALTHCHECK');
     }
 
     return {
@@ -433,6 +452,7 @@ export class DeployCommand {
         framework: unit.framework,
         runtime: unit.runtime || undefined, // F-dom-2: the build-strategy key the API dispatches on
         start: unit.start || undefined, // canonical Dockerfile CMD from services.json
+        healthcheck: unit.healthcheck || undefined, // omitted: the API probes /health
         build: unit.build,
         dockerfile: unit.dockerfile,
         rendering: unit.rendering,
