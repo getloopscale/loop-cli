@@ -1,3 +1,5 @@
+# Each ecosystem sends one grouped pull request per week instead of one per dependency.
+# Major npm updates stay in their own group: they are the ones that can break the CLI.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -5,9 +7,17 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /
     target-branch: develop
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+      npm-major:
+        update-types: ["major"]
