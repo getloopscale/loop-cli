@@ -23,6 +23,7 @@ export interface LoopScaleYamlApp {
   framework?: string;                // optional when `runtime` and `start` are declared
   runtime?: string;                  // "node" | "python": the API builds the image from it and `start`
   start?: string;                    // the command that runs the app
+  healthcheck?: string;              // the path the platform probes for readiness (default: /health)
   type?: string;                     // "server" | "worker" | "frontend"
   port: number | null;
   build?: BuildStrategy;             // v2: how to build this app (default: "buildpack" if framework known)
@@ -152,6 +153,7 @@ export function parseLoopScaleYaml(raw: string): LoopScaleYaml {
         type: cfg.type != null ? String(cfg.type) : undefined,
         ...(cfg.runtime != null ? { runtime: String(cfg.runtime) } : {}),
         ...(cfg.start != null ? { start: String(cfg.start) } : {}),
+        ...(cfg.healthcheck != null ? { healthcheck: String(cfg.healthcheck) } : {}),
         port: port !== null && !isNaN(port) ? port : null,
         ...(build ? { build } : {}),
         ...(dockerfile ? { dockerfile } : {}),

@@ -9,6 +9,7 @@ import * as path from 'path';
 import {
   findServicesJson,
   parseServicesRuntimes,
+  parseServicesHealthchecks,
   loopscaleYamlFromServicesJson,
   ServicesJsonOverrideError,
 } from '../../../src/adapters/services-json';
@@ -249,5 +250,29 @@ describe('findServicesJson reads the LoopZero framework manifest first', () => {
 
   it('names no retired tool when the --services-json path does not exist', () => {
     expect(() => findServicesJson(root, root, 'missing.json')).toThrow(/--services-json missing\.json: file not found\. Fix the path/);
+  });
+});
+
+describe('parseServicesHealthchecks', () => {
+  it('maps each service name to its declared healthcheck', () => {
+    const json = JSON.stringify({
+      version: 2,
+      project: 'p',
+      services: [
+        { name: 'api', runtime: 'python', healthcheck: '/' },
+        { name: 'web', runtime: 'node', healthcheck: '/ready' },
+        { name: 'worker', runtime: 'node' },
+      ],
+    });
+    expect(parseServicesHealthchecks(json)).toEqual({ api: '/', web: '/ready' });
+  });
+
+  it('keeps a value the API would refuse, so the deploy can say what is wrong with it', () => {
+    const json = JSON.stringify({ services: [{ name: 'api', healthcheck: 'health' }] });
+    expect(parseServicesHealthchecks(json)).toEqual({ api: 'health' });
+  });
+
+  it('returns an empty map for malformed JSON', () => {
+    expect(parseServicesHealthchecks('{not json')).toEqual({});
   });
 });

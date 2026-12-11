@@ -6,6 +6,7 @@ import { createHash } from 'crypto';
 import { ApiClient } from '../api/client';
 import { SSEClient } from '../api/sse-client';
 import { DeployCommand } from '../commands/deploy';
+import { buildRequestBody } from '../commands/build-request';
 import { ValidateCommand } from '../commands/validate';
 import { StatusCommand } from '../commands/status';
 import { LogsCommand } from '../commands/logs';
@@ -81,28 +82,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
           };
           const result = await apiClient.post<{ build_id: string; stream_url: string }>(
             '/api/v1/builds',
-            {
-              project_id: input.project,
-              environment: input.environment,
-              commit_sha: input.commitSha,
-              ...(input.noCache ? { no_cache: true } : {}),
-              apps: input.apps.map((a) => ({
-                name: a.name,
-                ...(a.type ? { type: a.type } : {}),
-                ...(a.port ? { port: a.port } : {}),
-                ...(a.path ? { path: a.path } : {}),
-                ...(a.framework ? { framework: a.framework } : {}),
-                ...(a.runtime ? { runtime: a.runtime } : {}),
-                ...(a.start ? { start: a.start } : {}),
-                ...(a.build ? { build: a.build } : {}),
-                ...(a.rendering ? { rendering: a.rendering } : {}),
-                ...(a.secrets && a.secrets.length > 0 ? { secrets: a.secrets } : {}),
-                // B15 (CHG-2026-04-23-B15 / MEET-2026-04-23-059): forward scaling
-                // config so the API can enforce plan caps and render Deployment/HPA.
-                ...(a.replicas != null ? { replicas: a.replicas } : {}),
-                ...(a.autoscaling ? { autoscaling: a.autoscaling } : {}),
-              })),
-            },
+            buildRequestBody(input),
             headers,
           );
           // F-08: Ensure stream_url is absolute (API returns relative path)

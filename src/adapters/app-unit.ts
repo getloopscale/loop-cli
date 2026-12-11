@@ -23,6 +23,7 @@ export interface AppUnit {
   framework: string;
   runtime: string;                    // services.json runtime ("python" | "node") — the build-strategy key the API dispatches on (F-dom-2). Enriched from .loopscale/services.json at deploy time.
   start: string;                      // services.json start command (canonical Dockerfile CMD). Enriched from .loopscale/services.json at deploy time.
+  healthcheck: string;                // the path the platform probes for readiness; empty means the API's default, /health. A manifest found at deploy time overrides it.
   port: number | null;
   build: BuildStrategy;
   dockerfile: string | null;          // resolved Dockerfile path (relative to app path)
@@ -109,6 +110,7 @@ export function normalizeApp(name: string, raw: LoopScaleYamlApp): AppUnit {
     // The descriptor's own values; a manifest found at deploy time overrides them.
     runtime: raw.runtime ?? '',
     start: raw.start ?? '',
+    healthcheck: raw.healthcheck ?? '',
     port: (type === 'server' || type === 'frontend') ? (raw.port ?? (type === 'server' ? 8080 : 80)) : null,
     build,
     dockerfile,

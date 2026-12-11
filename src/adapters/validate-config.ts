@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { LoopScaleYaml } from './loopscale-yaml';
 import { SUPPORTED_RUNTIMES } from './descriptor-manifest';
+import { HEALTHCHECK_HINT, healthcheckProblem } from './healthcheck';
 
 export interface ValidationError {
   field: string;
@@ -84,6 +85,18 @@ export function validateConfig(
         field: `apps.${name}.port`,
         message: `App '${name}': type 'worker' should not have a port`,
       });
+    }
+
+    // The API refuses the same values with 400 INVALID_HEALTHCHECK; say so before the upload.
+    // Checked here, before the runtime branch below skips the remaining checks.
+    if (app.healthcheck !== undefined) {
+      const problem = healthcheckProblem(app.healthcheck);
+      if (problem !== null) {
+        errors.push({
+          field: `apps.${name}.healthcheck`,
+          message: `App '${name}': ${problem}. ${HEALTHCHECK_HINT}`,
+        });
+      }
     }
 
     // Build + dockerfile consistency (filesystem check)
@@ -291,6 +304,7 @@ export function validateConfig(
       'path', 'framework', 'type', 'port', 'build', 'dockerfile', 'render', 'env', 'secrets', 'commands',
       // B15: scaling fields are now known (MEET-2026-04-23-059).
       'replicas', 'autoscaling',
+      'healthcheck',
     ]);
     if (typeof app === 'object' && app !== null) {
       for (const key of Object.keys(app)) {

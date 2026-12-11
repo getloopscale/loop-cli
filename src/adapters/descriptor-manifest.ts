@@ -39,8 +39,9 @@ export class DescriptorManifestError extends Error {
 /**
  * Builds the services manifest from the descriptor, for a project that ships none.
  * The API builds the image from `runtime` and `start`, as it does on a push.
- * `proxy`, `dev` and `healthcheck` are required by the schema and not read by the
- * build, so they take a value derived from the app.
+ * `proxy` and `dev` are required by the schema and not read by the build, so they take a
+ * value derived from the app. `healthcheck` is the descriptor's, or /health, the API's
+ * default, when the app declares none.
  */
 export function manifestFromDescriptor(
   config: Pick<LoopScaleYaml, 'project'> & { apps: Record<string, unknown> },
@@ -51,7 +52,13 @@ export function manifestFromDescriptor(
     if (selectedApps && !selectedApps.includes(name)) {
       continue;
     }
-    const app = (raw ?? {}) as { runtime?: string; start?: string; type?: string; port?: number | null };
+    const app = (raw ?? {}) as {
+      runtime?: string;
+      start?: string;
+      type?: string;
+      port?: number | null;
+      healthcheck?: string;
+    };
     if (!app.runtime) {
       throw new DescriptorManifestError(
         `App '${name}' declares no runtime. Add \`runtime: node\` or \`runtime: python\` and a \`start\` command to ${DESCRIPTOR_FILE_NAME}.`,
@@ -70,7 +77,7 @@ export function manifestFromDescriptor(
       proxy: `/${name}`,
       dev: app.start,
       start: app.start,
-      healthcheck: '/health',
+      healthcheck: app.healthcheck || '/health',
       cors: false,
       passSetCookie: false,
     });
