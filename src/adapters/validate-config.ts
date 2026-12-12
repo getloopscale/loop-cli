@@ -88,7 +88,6 @@ export function validateConfig(
     }
 
     // The API refuses the same values with 400 INVALID_HEALTHCHECK; say so before the upload.
-    // Checked here, before the runtime branch below skips the remaining checks.
     if (app.healthcheck !== undefined) {
       const problem = healthcheckProblem(app.healthcheck);
       if (problem !== null) {
@@ -147,35 +146,36 @@ export function validateConfig(
           message: `App '${name}': runtime '${app.runtime}' requires a start command. Add \`start\` to loopscale.yaml.`,
         });
       }
-      continue;
-    }
-    const fw = app.framework ?? 'custom';
-    if (fw !== 'unknown' && !knownFrameworks.includes(fw)) {
-      errors.push({
-        field: `apps.${name}.framework`,
-        message: `App '${name}': unknown framework '${fw}'. Supported: ${knownFrameworks.filter(f => f !== 'custom').join(', ')}. Use 'framework: custom' with a Dockerfile for unsupported frameworks.`,
-      });
-    }
-
-    // Custom framework requires Dockerfile in app path
-    if (!skipFs && (fw === 'custom' || fw === 'unknown')) {
-      const dockerfileName = app.dockerfile ?? 'Dockerfile';
-      const appPathResolved = path.resolve(projectRoot, app.path);
-      const dockerfilePath = path.resolve(appPathResolved, dockerfileName);
-      if (fs.existsSync(appPathResolved) && !fs.existsSync(dockerfilePath)) {
+    } else {
+      // The framework and Dockerfile checks apply only to an app built without `runtime`.
+      const fw = app.framework ?? 'custom';
+      if (fw !== 'unknown' && !knownFrameworks.includes(fw)) {
         errors.push({
-          field: `apps.${name}.dockerfile`,
-          message: `App '${name}': framework 'custom' requires a Dockerfile at ${app.path}/${dockerfileName}. Add a Dockerfile or set a supported framework.`,
+          field: `apps.${name}.framework`,
+          message: `App '${name}': unknown framework '${fw}'. Supported: ${knownFrameworks.filter(f => f !== 'custom').join(', ')}. Use 'framework: custom' with a Dockerfile for unsupported frameworks.`,
         });
       }
-    }
 
-    // Auto-detect: if user has Dockerfile in app path but build is 'buildpack', warn
-    if (!skipFs && app.build !== 'dockerfile' && fw !== 'custom' && fw !== 'unknown') {
-      const appPathResolved = path.resolve(projectRoot, app.path);
-      const dockerfilePath = path.resolve(appPathResolved, 'Dockerfile');
-      if (fs.existsSync(dockerfilePath)) {
-        warnings.push(`App '${name}': Dockerfile found at ${app.path}/Dockerfile but build is '${app.build ?? 'buildpack'}'. Set 'build: dockerfile' in loopscale.yaml to use your custom Dockerfile, or remove it to use the auto-generated one.`);
+      // Custom framework requires Dockerfile in app path
+      if (!skipFs && (fw === 'custom' || fw === 'unknown')) {
+        const dockerfileName = app.dockerfile ?? 'Dockerfile';
+        const appPathResolved = path.resolve(projectRoot, app.path);
+        const dockerfilePath = path.resolve(appPathResolved, dockerfileName);
+        if (fs.existsSync(appPathResolved) && !fs.existsSync(dockerfilePath)) {
+          errors.push({
+            field: `apps.${name}.dockerfile`,
+            message: `App '${name}': framework 'custom' requires a Dockerfile at ${app.path}/${dockerfileName}. Add a Dockerfile or set a supported framework.`,
+          });
+        }
+      }
+
+      // Auto-detect: if user has Dockerfile in app path but build is 'buildpack', warn
+      if (!skipFs && app.build !== 'dockerfile' && fw !== 'custom' && fw !== 'unknown') {
+        const appPathResolved = path.resolve(projectRoot, app.path);
+        const dockerfilePath = path.resolve(appPathResolved, 'Dockerfile');
+        if (fs.existsSync(dockerfilePath)) {
+          warnings.push(`App '${name}': Dockerfile found at ${app.path}/Dockerfile but build is '${app.build ?? 'buildpack'}'. Set 'build: dockerfile' in loopscale.yaml to use your custom Dockerfile, or remove it to use the auto-generated one.`);
+        }
       }
     }
 
@@ -304,7 +304,7 @@ export function validateConfig(
       'path', 'framework', 'type', 'port', 'build', 'dockerfile', 'render', 'env', 'secrets', 'commands',
       // B15: scaling fields are now known (MEET-2026-04-23-059).
       'replicas', 'autoscaling',
-      'healthcheck',
+      'healthcheck', 'runtime', 'start',
     ]);
     if (typeof app === 'object' && app !== null) {
       for (const key of Object.keys(app)) {

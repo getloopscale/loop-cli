@@ -1128,6 +1128,27 @@ describe('validateConfig', () => {
     expect(errors.map((e) => e.field)).toContain('apps.web.start');
   });
 
+  describe('an app that declares runtime gets the checks every app gets', () => {
+    const runtimeApp = { path: '.', port: 8080, runtime: 'node', start: 'node server.js' };
+
+    it.each([
+      ['replicas below 1', { replicas: 0 }, 'apps.web.replicas'],
+      ['an env key that is not uppercase', { env: { node_env: 'production' } }, 'apps.web.env.node_env'],
+      ['autoscaling.max below 1', { autoscaling: { max: 0 } }, 'apps.web.autoscaling.max'],
+      ['replicas and autoscaling together', { replicas: 2, autoscaling: { max: 3 } }, 'apps.web'],
+    ])('refuses %s', (_label, extra, field) => {
+      const config = { project: 'hello', apps: { web: { ...runtimeApp, ...extra } } } as unknown as LoopScaleYaml;
+      const { errors } = validateConfig(config, tmpDir());
+      expect(errors.map((e) => e.field)).toContain(field);
+    });
+
+    it('warns about an unknown field and not about runtime or start', () => {
+      const config = { project: 'hello', apps: { web: { ...runtimeApp, bogusField: 1 } } } as unknown as LoopScaleYaml;
+      const { warnings } = validateConfig(config, tmpDir());
+      expect(warnings).toEqual(["Unknown field 'apps.web.bogusField' -- ignored"]);
+    });
+  });
+
   it('accepts a healthcheck and does not warn that it is unknown', () => {
     const dir = tmpDir();
     const config = {
