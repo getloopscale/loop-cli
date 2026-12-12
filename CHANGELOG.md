@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-12
+
 ### Fixed
 
 - `loopscale validate` and `loopscale deploy` now check the `env`, `replicas` and `autoscaling` fields of an app that declares `runtime`, and warn about its unknown fields. They skipped those checks for such an app, so a descriptor with `replicas: 0` passed locally and was refused only by the API. (#84)
