@@ -19,7 +19,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
   envCmd
     .command('list')
     .description('List all environments for the current team')
-    .option('--project <name>', 'Filter environments by project name (plan T2.3 D6)')
+    .option('--project <name>', 'Filter environments by project name')
     .action(async (cmdOpts: { project?: string }) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
@@ -50,8 +50,8 @@ export function registerEnvCommands(deps: CommandDeps): void {
 
   envCmd
     .command('create <name>')
-    .description('Create a new environment (M2: --project required)')
-    .option('--project <name>', 'Project slug the environment belongs to (M2 v1.2 T6.1; REQUIRED post-M2)')
+    .description('Create a new environment in a project')
+    .option('--project <name>', 'Project the environment belongs to (required)')
     .action(async (name: string, cmdOpts: { project?: string }) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
@@ -89,7 +89,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
     .description('Delete an environment and its deployed resources')
     .option('--confirm <name>', 'Confirm deletion by repeating the environment name (safer)')
     .option('--yes', 'Skip confirmation prompt (CI/scripts; consistent with other delete commands)')
-    .option('--project <name>', 'Project slug the environment belongs to (M2 v1.2 T6.1 — required for non-legacy envs)')
+    .option('--project <name>', 'Project the environment belongs to')
     .action(async (name: string, cmdOpts: { confirm?: string; yes?: boolean; project?: string }) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });

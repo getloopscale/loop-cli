@@ -1072,7 +1072,7 @@ describe('DeployCommand', () => {
       expect(deps.getSecrets).not.toHaveBeenCalled();
     });
 
-    it('should NOT suggest loopscale secret set in error message (DA-8)', async () => {
+    it('tells the user the command that sets the missing secrets', async () => {
       const deps = createMockDeps({
         findLoopScaleYaml: jest.fn().mockReturnValue({
           path: '/project/loopscale.yaml',
@@ -1090,29 +1090,8 @@ describe('DeployCommand', () => {
       await cmd.execute({});
 
       const errOutput = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join(' ');
-      expect(errOutput).not.toContain('loopscale secret set');
-      expect(errOutput).not.toContain('loopscale secret');
-    });
-
-    it('should include documentation URL in missing secrets message', async () => {
-      const deps = createMockDeps({
-        findLoopScaleYaml: jest.fn().mockReturnValue({
-          path: '/project/loopscale.yaml',
-          content: {
-            project: 'my-saas',
-            apps: {
-              api: { path: 'apps/api', framework: 'express', port: 3000, secrets: ['DATABASE_URL'] },
-            },
-          },
-        }),
-        getSecrets: jest.fn().mockResolvedValue([]),
-      });
-      const cmd = new DeployCommand(deps);
-
-      await cmd.execute({});
-
-      const errOutput = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join(' ');
-      expect(errOutput).toContain('https://docs.getloopscale.com/secrets');
+      expect(errOutput).toContain('Set each one with: loopscale secret set DATABASE_URL=<value> --env production');
+      expect(errOutput).not.toMatch(/https?:\/\//);
     });
 
     it('should aggregate secrets from all apps and deduplicate', async () => {
@@ -1938,6 +1917,22 @@ describe('DeployCommand', () => {
       });
       const exitCode = await new DeployCommand(deps).execute({});
       expect(exitCode).toBe(3);
+    });
+
+    it('reports a delivery failure without the reason in cluster terms', async () => {
+      const deps = createMockDeps({
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
+        connectSSE: jest.fn().mockImplementation(
+          (_buildId: string, onEvent: (event: SSEEvent) => void) => {
+            onEvent({ type: 'deploy.delivery_failed', data: {} });
+            return { close: jest.fn() };
+          }
+        ),
+      });
+      await new DeployCommand(deps).execute({});
+      const errOutput = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join(' ');
+      expect(errOutput).toContain('Deploy failed: the release could not be delivered.');
+      expect(errOutput).not.toMatch(/cluster|manifest/i);
     });
 
     it('still exits 0 when the stream drops after a build that succeeded', async () => {

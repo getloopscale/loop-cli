@@ -224,7 +224,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .command('status')
     .description('Show environment status for the current project')
     .option('--env <name>', 'Target environment', 'production')
-    .option('--project <name>', 'Project name (overrides loopscale.yaml lookup; plan T2.3 D6)')
+    .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
@@ -267,11 +267,11 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--tail <n>', 'Show last N lines', parseInt)
     .option('--step <name>', 'Filter by build step')
     .option('--env <name>', 'Target environment', 'production')
-    .option('--app <name>', 'Filter runtime logs to a single app (use with --runtime). Defaults to all apps in the project namespace.')
-    .option('--runtime', 'Stream runtime logs from the workload namespace instead of build logs')
+    .option('--app <name>', 'Filter runtime logs to a single app (use with --runtime). Defaults to every app in the project.')
+    .option('--runtime', 'Stream logs from your running apps instead of build logs')
     .option('--since <duration>', 'Restrict to entries newer than NOW - <duration>. Accepts "24h", "7d", "30m", or raw seconds. Default: 7d.')
     .option('-f, --follow', 'Stream logs in real-time')
-    .option('--project <name>', 'Project name (overrides loopscale.yaml lookup; plan T2.3 D6)')
+    .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });

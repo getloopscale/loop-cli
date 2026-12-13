@@ -97,3 +97,29 @@ describe('loopscale audit', () => {
   });
 });
 
+
+describe('loopscale billing when the API has no billing', () => {
+  it.each([
+    [['billing', '--json'], 'GET', '/api/v1/billing'],
+    [['billing', 'portal', '--json'], 'POST', '/api/v1/billing/portal'],
+  ])('%j explains it for a customer account, not a self-hosted install', async (args, method, path) => {
+    const server = await startMockApi();
+    servers.push(server);
+    server.on({ method, path, response: { status: 501, body: { error: 'not implemented' } } });
+
+    const tmp = mkTmpHome();
+    tmpHomes.push(tmp);
+    writeFakeAuthConfig(tmp, { loopscaleUrl: server.url });
+
+    const r = await spawnLoopScale({
+      args,
+      cwd: tmp,
+      env: { LOOPSCALE_URL: server.url, LOOPSCALE_DASHBOARD_URL: 'https://dash.example.test' },
+      timeoutMs: 15_000,
+    });
+    const out = JSON.parse(r.stdout.trim().split('\n').pop() ?? '{}');
+    expect(out.code).toBe('BILLING_NOT_AVAILABLE');
+    expect(out.error).toBe('Billing is not available for this account from the CLI. Open https://dash.example.test to manage your plan.');
+    expect(r.exitCode).toBe(1);
+  });
+});

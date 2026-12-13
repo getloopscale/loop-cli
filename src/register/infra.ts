@@ -10,7 +10,7 @@ import { SecretSetCommand, SecretListCommand, SecretDeleteCommand } from '../com
 import { promptConfirm } from '../output/prompt-confirm';
 import { BillingCommand } from '../commands/billing';
 import { ConnectCommand, DisconnectCommand, type ConnectionInfo } from '../commands/connect';
-import { API_REQUEST_TIMEOUT_MS } from '../config/constants';
+import { API_REQUEST_TIMEOUT_MS, getDashboardUrl } from '../config/constants';
 import { getGitRoot } from '../adapters/git';
 import { findLoopScaleYaml, type LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 import { findServicesJson, loopscaleYamlFromServicesJson } from '../adapters/services-json';
@@ -35,6 +35,11 @@ function findProjectManifest(): LoopScaleYamlResult | null {
   return servicesJson ? loopscaleYamlFromServicesJson(servicesJson.path) : null;
 }
 
+/** Shown when the API offers no billing for the account (#99). */
+function billingUnavailableMessage(): string {
+  return `Billing is not available for this account from the CLI. Open ${getDashboardUrl()} to manage your plan.`;
+}
+
 export function registerInfraCommands(deps: CommandDeps): void {
   const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, cloudUrl, handleUnauthorized, withTimeout } = deps;
 
@@ -48,7 +53,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .description('List recent builds')
     .option('--env <name>', 'Filter by environment')
     .option('--limit <n>', 'Max builds to show')
-    .option('--project <name>', 'Project name (overrides loopscale.yaml lookup; plan T2.3 D6)')
+    .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts: { env?: string; limit?: string; project?: string }) => {
       const globalOpts = getGlobalOpts();
       const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
@@ -373,7 +378,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
           || /HTTP method is not supported/i.test(msg)
           || /NO_STRIPE_CUSTOMER|payment method on file/i.test(msg);
         if (isBillingMissing) {
-          const friendly = 'Billing portal is not available in self-hosted mode.';
+          const friendly = billingUnavailableMessage();
           if (globalOpts.json) { writeTo(JSON.stringify({ code: 'BILLING_NOT_AVAILABLE', error: friendly, exit_code: 1 })); }
           else { writeError(friendly); }
           return 1;
@@ -413,7 +418,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
           || /endpoint does not exist|not implemented|not available/i.test(msg)
           || /HTTP method is not supported/i.test(msg);
         if (isBillingMissing) {
-          const friendly = 'Billing is not available in self-hosted mode.';
+          const friendly = billingUnavailableMessage();
           if (globalOpts.json) { writeTo(JSON.stringify({ code: 'BILLING_NOT_AVAILABLE', error: friendly, exit_code: 1 })); }
           else { writeError(friendly); }
           return 1;
