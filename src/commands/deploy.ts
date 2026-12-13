@@ -315,7 +315,8 @@ export class DeployCommand {
     const missingSecrets = declaredSecrets.filter((s) => !configuredSecrets.includes(s));
     if (missingSecrets.length > 0) {
       const msg = `Missing secrets for env "${environment}": ${missingSecrets.join(', ')}`;
-      const hint = 'Set secrets before deploying. See: https://docs.getloopscale.com/secrets';
+      // #93: no docs page covers secrets yet, so the hint names the command.
+      const hint = `Set each one with: loopscale secret set ${missingSecrets[0]}=<value> --env ${environment}`;
       if (opts.json) {
         this.deps.writeTo(JSON.stringify({ code: 'MISSING_SECRETS', error: `${msg}. ${hint}`, exit_code: 1 }));
       } else {
@@ -753,8 +754,8 @@ export class DeployCommand {
     // (deploy failure per Rule 4) and a product-language message.
     if (event.type === 'deploy.delivery_failed') {
       const data = event.data as Record<string, unknown>;
-      const reason = String(data.reason ?? 'manifests could not be delivered to the cluster');
-      const userMessage = `Deploy failed: ${reason}. Build artifacts were created but the cluster could not be updated.`;
+      const reason = sanitizeBuildError(String(data.reason ?? 'the release could not be delivered'));
+      const userMessage = `Deploy failed: ${reason}. The build succeeded, but the new release could not be rolled out.`;
       const tailLines = await maybeRenderAutoTail(
         this.deps.fetchRecentBuildLogs,
         buildResult.build_id,

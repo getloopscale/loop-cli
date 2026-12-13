@@ -3,9 +3,7 @@
 
 // loopscale auth refresh
 //
-// Closes F-01 + F-03 from /dogfood full report (2026-05-06): JWT TTL=1h
-// without an automatic refresh path forces operators to manually re-mint
-// tokens via seed-local-user.sh during long sessions.
+// Access tokens live one hour; this command renews one without a new login.
 //
 // This command consumes the refresh_token already persisted by
 // device-flow login and exchanges it for a fresh access token via the
@@ -13,10 +11,8 @@
 // transparently updates the local config (atomic write), so the next CLI
 // invocation uses the fresh credentials.
 //
-// Local dev (Hydra client_credentials) does not produce a refresh token —
-// for that flow the operator must continue using
-// `bash infra/helmfile/scripts/seed-local-user.sh`. The error message in
-// MISSING_REFRESH_TOKEN points to that script explicitly.
+// A login made with --token and no --refresh-token stores no refresh token;
+// the user then logs in again (#99).
 
 export interface AuthRefreshTokenResponse {
   access_token: string;
@@ -53,7 +49,7 @@ export class AuthRefreshCommand {
     const refreshToken = this.deps.getRefreshToken();
     if (!refreshToken) {
       const message =
-        'No refresh token stored. Run: loopscale login (or bash infra/helmfile/scripts/seed-local-user.sh for local dev).';
+        'No refresh token stored. Run: loopscale login';
       if (json) {
         this.deps.writeTo(
           JSON.stringify({
@@ -72,7 +68,7 @@ export class AuthRefreshCommand {
     const tokens = await this.deps.refreshFn(refreshToken);
     if (!tokens) {
       const message =
-        'Refresh token expired or invalid. Run: loopscale login (or bash infra/helmfile/scripts/seed-local-user.sh for local dev).';
+        'Refresh token expired or invalid. Run: loopscale login';
       if (json) {
         this.deps.writeTo(
           JSON.stringify({

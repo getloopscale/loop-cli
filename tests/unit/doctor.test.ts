@@ -105,6 +105,18 @@ describe('DoctorCommand', () => {
       const exitCode = await cmd.execute({ json: true });
       expect(exitCode).toBe(1);
     });
+
+    it('suggests loopscale validate, a command that exists', async () => {
+      const lines: string[] = [];
+      const cmd = new DoctorCommand(makeDeps({
+        readProjectConfig: () => ({ exists: true, valid: false, error: 'YAML syntax error' }),
+        writeTo: (m) => { lines.push(m); },
+      }));
+      await cmd.execute({ json: true });
+      const parsed = JSON.parse(lines.join('\n'));
+      const check = parsed.checks.find((c: { name: string }) => c.name === 'project_config');
+      expect(check.suggested_action).toBe('Fix loopscale.yaml, then run `loopscale validate`');
+    });
   });
 
   describe('Rule 3 — no internal terms in output', () => {

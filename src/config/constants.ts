@@ -26,12 +26,8 @@ function envInt(name: string, defaultValue: number): number {
  * MEET-040: Single URL for all CLI operations.
  * Traefik routes /v1/auth/* → cloud service, /* → engine API.
  *
- * Priority: LOOPSCALE_URL > fallback.
- * Local dev: port 8080 matches the Traefik-less direct API server.
- * Staging: set LOOPSCALE_URL=https://app.staging.getloopscale.com/engine
- * (the engine's REST API is proxied under /engine/* on the dashboard host).
- * Standalone-multi local: set LOOPSCALE_URL=http://localhost:13001 or
- * whatever canonical local port the helmfile overlay exposes.
+ * Priority: LOOPSCALE_URL > fallback. The localhost fallback is not a hosted
+ * endpoint; which default a customer install should use is open in #92.
  */
 export const DEFAULT_API_URL_FALLBACK = 'http://localhost:8080';
 

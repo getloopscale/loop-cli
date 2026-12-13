@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 //
 // T1.11 — `loopscale doctor` end-user health check.
-// Per MEET-2026-05-12 plan: validates the operator's local env before they
+// Validates the user's local setup before they
 // try `loopscale deploy` and fail with an opaque error. Suggests next action per
 // failed check. Rule 3 clean — uses product language only.
 
@@ -150,7 +150,7 @@ export class DoctorCommand {
         description: 'Project configuration (loopscale.yaml)',
         status: 'fail',
         detail: projectConfig.error || 'loopscale.yaml has invalid syntax or fields',
-        suggested_action: 'Fix loopscale.yaml syntax; run `loopscale deploy --dry-run` to validate',
+        suggested_action: 'Fix loopscale.yaml, then run `loopscale validate`',
       });
     } else {
       result.checks.push({

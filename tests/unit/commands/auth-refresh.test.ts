@@ -87,7 +87,7 @@ describe('AuthRefreshCommand', () => {
       expect(parsed.error).toContain('loopscale login');
     });
 
-    it('hints at seed-local-user.sh in human mode', async () => {
+    it('tells the user to log in and names no platform script', async () => {
       const deps = createMockDeps({
         getRefreshToken: jest.fn().mockReturnValue(null),
       });
@@ -96,7 +96,19 @@ describe('AuthRefreshCommand', () => {
       await cmd.execute({});
 
       const errors = (deps.writeError as jest.Mock).mock.calls.flat().join(' ');
-      expect(errors).toContain('seed-local-user.sh');
+      expect(errors).toBe('No refresh token stored. Run: loopscale login');
+    });
+
+    it('tells the user to log in again when the refresh fails, naming no platform script', async () => {
+      const deps = createMockDeps({
+        refreshFn: jest.fn().mockResolvedValue(null),
+      });
+      const cmd = new AuthRefreshCommand(deps);
+
+      await cmd.execute({});
+
+      const errors = (deps.writeError as jest.Mock).mock.calls.flat().join(' ');
+      expect(errors).toBe('Refresh token expired or invalid. Run: loopscale login');
     });
   });
 
