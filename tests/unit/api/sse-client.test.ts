@@ -278,6 +278,169 @@ describe('SSEClient', () => {
     });
   });
 
+  describe('event id ordering', () => {
+    /** Streams each list of chunks on its own connection, then blocks until close(). */
+    function connections(...streams: string[][]): jest.Mock {
+      let call = 0;
+      return jest.fn().mockImplementation(() => {
+        const chunks = streams[call];
+        call++;
+        if (chunks) {
+          return Promise.resolve(sseResponse(createSSEStream(chunks)));
+        }
+        return new Promise(() => {});
+      });
+    }
+
+    function logEvent(id: string, line: string): string {
+      return `id: ${id}\nevent: log\ndata: {"line":"${line}"}\n\n`;
+    }
+
+    it('delivers a log line whose nanosecond id is 99 ns after the previous one', async () => {
+      // Nanosecond ids are above 2^53, where a JS number cannot tell these two apart.
+      const first = '1765540000000000001';
+      const second = '1765540000000000100';
+      const last = '1765540000001000000';
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/logs',
+        fetchFn: connections([logEvent(first, 'a') + logEvent(second, 'b') + logEvent(last, 'c')]),
+        maxRetries: 0,
+        onEvent: (e) => {
+          events.push(e);
+          if (e.id === last) client.close();
+        },
+      });
+
+      await client.connect();
+
+      expect(events.map((e) => e.id)).toEqual([first, second, last]);
+    });
+
+    it('delivers two different log lines that share one nanosecond id', async () => {
+      const shared = '1765540000000000001';
+      const last = '1765540000000000002';
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/logs',
+        fetchFn: connections([logEvent(shared, 'pod-a') + logEvent(shared, 'pod-b') + logEvent(last, 'c')]),
+        maxRetries: 0,
+        onEvent: (e) => {
+          events.push(e);
+          if (e.id === last) client.close();
+        },
+      });
+
+      await client.connect();
+
+      expect(events.map((e) => e.data.line)).toEqual(['pod-a', 'pod-b', 'c']);
+    });
+
+    it('resumes from the exact nanosecond id and skips lines replayed after a reconnect', async () => {
+      const older = '1765540000000000001';
+      const anchor = '1765540000000000100';
+      const next = '1765540000000000101';
+      const fetchMock = connections(
+        [logEvent(older, 'a') + logEvent(anchor, 'b')],
+        [logEvent(older, 'a') + logEvent(anchor, 'b') + logEvent(next, 'c')],
+      );
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/logs',
+        fetchFn: fetchMock,
+        reconnectDelay: 10,
+        onEvent: (e) => {
+          events.push(e);
+          if (e.id === next) client.close();
+        },
+      });
+
+      await client.connect();
+
+      const resumeHeaders = (fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>;
+      expect(resumeHeaders['Last-Event-ID']).toBe(anchor);
+      expect(events.map((e) => e.data.line)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('delivers a control event sent with id 0 and keeps the resume position', async () => {
+      // The build event stream marks control events with id 0, which the
+      // server reads as "no position" when it comes back as Last-Event-ID.
+      const fetchMock = connections(
+        [
+          'id: 41\nevent: build.started\ndata: {}\n\n' +
+            'id: 0\nevent: stream.timeout\ndata: {"action":"check_build_status"}\n\n',
+        ],
+        ['id: 42\nevent: deploy.completed\ndata: {}\n\n'],
+      );
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/builds/b1/stream',
+        fetchFn: fetchMock,
+        reconnectDelay: 10,
+        onEvent: (e) => {
+          events.push(e);
+          if (e.id === '42') client.close();
+        },
+      });
+
+      await client.connect();
+
+      expect(events.map((e) => e.event)).toEqual(['build.started', 'stream.timeout', 'deploy.completed']);
+      const resumeHeaders = (fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>;
+      expect(resumeHeaders['Last-Event-ID']).toBe('41');
+    });
+
+    it('switches to polling on a JOURNAL_EXPIRED sent with id 0 after a resume', async () => {
+      const fetchMock = jest.fn()
+        .mockResolvedValueOnce(sseResponse(createSSEStream(['id: 7\nevent: build.started\ndata: {}\n\n'])))
+        .mockResolvedValueOnce(sseResponse(createSSEStream([
+          'id: 0\nevent: JOURNAL_EXPIRED\ndata: {"action":"reconnect_without_last_event_id"}\n\n',
+        ])))
+        .mockResolvedValue(new Response(JSON.stringify({ status: 'SUCCEEDED' }), { status: 200 }));
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/builds/b1/stream',
+        pollUrl: 'http://localhost/builds/b1',
+        fetchFn: fetchMock,
+        reconnectDelay: 10,
+        pollInterval: 10,
+        onEvent: (e) => events.push(e),
+      });
+      const closed = new Promise<void>((resolve) => {
+        const original = client.close.bind(client);
+        client.close = () => { original(); resolve(); };
+      });
+
+      await client.connect();
+      await closed;
+
+      expect(events.map((e) => e.event)).toEqual(['build.started', 'poll.result']);
+      expect(fetchMock.mock.calls[2][0]).toBe('http://localhost/builds/b1');
+    });
+
+    it('skips a repeated opaque id with the same payload and keeps one with a new payload', async () => {
+      const events: SSEEvent[] = [];
+      const client = new SSEClient({
+        url: 'http://localhost/stream',
+        fetchFn: connections([
+          'id: evt-a\nevent: x\ndata: {"n":1}\n\n' +
+            'id: evt-a\nevent: x\ndata: {"n":1}\n\n' +
+            'id: evt-a\nevent: x\ndata: {"n":2}\n\n' +
+            'id: evt-b\nevent: x\ndata: {"n":3}\n\n',
+        ]),
+        maxRetries: 0,
+        onEvent: (e) => {
+          events.push(e);
+          if (e.id === 'evt-b') client.close();
+        },
+      });
+
+      await client.connect();
+
+      expect(events.map((e) => e.data.n)).toEqual([1, 2, 3]);
+    });
+  });
+
   describe('JOURNAL_EXPIRED fallback to polling', () => {
     it('should switch to polling when JOURNAL_EXPIRED event is received', async () => {
       jest.useFakeTimers();
