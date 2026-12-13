@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Connection errors name the API URL the CLI tried, including `login`, `login --token`, `whoami`, `deploy`, `logs --follow`, `storage` and `doctor`. `login --token` reported "Service temporarily unavailable" when it could not connect at all. (#92)
+- Connection errors name the API URL the CLI tried, including `login`, `login --token`, `whoami`, `deploy`, `logs --follow`, `storage` and `doctor`, whose token check also says why it could not validate the token instead of assuming the network is down. `login --token` reported "Service temporarily unavailable" when it could not connect at all. (#92)
 - `loopscale doctor` reports a `loopscale.yaml` that does not parse as a failed check with the parse error. It said the file was present and valid. (#104)
 
 ## [0.5.6] - 2026-12-13

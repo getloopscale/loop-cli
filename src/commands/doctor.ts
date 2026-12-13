@@ -94,12 +94,14 @@ export class DoctorCommand {
             suggested_action: 'Run `loopscale login` to refresh authentication',
           });
         }
-      } catch {
+      } catch (err) {
+        // The reason names the URL tried, or says LOOPSCALE_URL is not set (#92).
+        const reason = err instanceof Error ? err.message : String(err);
         result.checks.push({
           name: 'auth',
           description: 'Authentication',
           status: 'warn',
-          detail: 'Could not validate token (network unavailable)',
+          detail: `Could not validate token: ${reason}`,
           suggested_action: 'Check internet connection; retry `loopscale doctor` when online',
         });
       }
