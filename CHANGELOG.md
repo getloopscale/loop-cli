@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-13
+
 ### Fixed
 
-- `loopscale auth refresh` now tells you to run `loopscale login` when no refresh token is stored or the refresh fails. It also pointed at a script from the platform repository that customers do not have. (#99)
+- `loopscale auth refresh` now tells you to run `loopscale login` when no refresh token is stored or the refresh fails. It used to point at a script from the platform repository that customers do not have. (#99)
 - Help text, deploy failure hints, `loopscale validate` and `loopscale doctor` no longer use internal plan names or cluster terms, and every command they suggest exists: `loopscale domain list`, `loopscale secret list` and `loopscale validate` replace `domains list`, `secrets list` and `deploy --dry-run`. (#99)
 - `loopscale billing` and `loopscale billing portal` say that billing is not available for the account and point at the dashboard when the API has no billing for it, instead of claiming a self-hosted install. (#99)
 - `loopscale deploy` names the `loopscale secret set` command when declared secrets are missing, in place of a documentation link that does not exist. (#93)
