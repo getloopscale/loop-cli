@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-13
+
 ### Fixed
 
 - `loopscale logs --follow` and `loopscale logs --runtime` no longer drop log lines that arrive close together. The CLI compared the nanosecond line ids as JS numbers, which cannot tell apart ids less than about 256 ns apart, and it also dropped a second line that shared one nanosecond with the first. (#94)
