@@ -31,10 +31,10 @@ auth refresh dance, an SSE log stream, and a pile of exit-code handling in every
 CI script. Managed PaaS CLIs give you that ergonomics — but they bind you to
 their control plane.
 
-**LoopScale CLI gives you the deploy ergonomics of a managed PaaS over a control
-plane you can self-host.** Point it at a LoopScale API, run `loopscale`, and your
-monorepo's apps build and deploy in one step — with the build/deploy events
-streaming back to your terminal and a clean exit code your CI can branch on.
+**LoopScale CLI gives you the deploy ergonomics of a managed PaaS.** Log in, run
+`loopscale`, and your monorepo's apps build and deploy in one step, with the
+build and deploy events streaming back to your terminal and a clean exit code
+your CI can branch on.
 
 ```bash
 loopscale login            # device-flow OAuth, once per machine
@@ -71,20 +71,10 @@ fast to install, and decoupled from the platform's internals.
 
 ## Quickstart
 
-LoopScale CLI runs on **Node ≥ 22.15**. It is **pre-release**; until it is published to
-npm you can run it from source.
+LoopScale CLI runs on **Node ≥ 22.15**. It is **pre-release**.
 
 ```bash
-# From source
-git clone https://github.com/getloopscale/loop-cli.git
-cd cli
-npm ci
-npm run build
-node bin/loopscale --help
-```
-
-```bash
-# Once published (pinned in your project — recommended)
+# Pinned in your project (recommended)
 npm install --save-dev loopscale
 
 # Or globally
@@ -133,9 +123,7 @@ in `.loopscaleignore` are left out of the upload.
 ## Commands
 
 24 end-user commands. Every command accepts `--json` for machine-readable
-output. Run `loopscale <command> --help` for the full flag set. (Platform
-installation and operator tooling are intentionally **not** part of the
-end-user CLI.)
+output. Run `loopscale <command> --help` for the full flag set.
 
 <details open>
 <summary><b>Auth</b> — identity & credentials</summary>
@@ -299,7 +287,6 @@ Where LoopScale CLI fits among deploy CLIs:
 | | **LoopScale CLI** | Vercel CLI | Railway CLI | Fly.io `flyctl` | Heroku CLI |
 |---|---|---|---|---|---|
 | Open source | ❌ | ❌ | ✅ MIT | ✅ Apache-2.0 | ✅ (deprecated OSS) |
-| Self-hostable control plane | ✅ (operator-provisioned) | ❌ (managed) | ❌ (managed) | ❌ (managed) | ❌ (managed) |
 | Primary language | **TypeScript** | TypeScript | Rust | Go | TypeScript |
 | Zero-config deploy | ✅ `loopscale` | ✅ `vercel` | ✅ `railway up` | partial (`fly launch`) | ❌ (git push) |
 | Monorepo multi-app in one deploy | ✅ | partial | partial | ❌ (per-app) | ❌ |
@@ -307,10 +294,7 @@ Where LoopScale CLI fits among deploy CLIs:
 | Stable `--json` on every command | ✅ | partial | partial | ✅ | partial |
 | Streamed build/deploy events | ✅ SSE | ✅ | ✅ | ✅ | ✅ |
 
-<sub>Best-effort comparison from public documentation as of June 2026. LoopScale CLI
-is the TypeScript-native, self-hostable choice: it tracks the deploy ergonomics
-of managed PaaS CLIs while running against a control plane you can host
-yourself. "partial" means the capability exists but is narrower or
+<sub>Best-effort comparison from public documentation as of June 2026. "partial" means the capability exists but is narrower or
 undocumented relative to LoopScale's. Spot an error? Open a PR.</sub>
 
 ## Testing
@@ -352,7 +336,7 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Pre-release** (`v0.5.5`). The CLI is feature-complete for the core
+> **Pre-release** (`v0.5.6`). The CLI is feature-complete for the core
 > deploy → stream → rollback flow, with the exit-code and `--json` contracts in
 > place and a consumer-driven contract test against the engine API. It is
 > published to npm as `loopscale` (`npm install -g loopscale`). We don't claim it ready for
@@ -363,7 +347,7 @@ the platform decomposition and now ships as a standalone repo.
 
 ```bash
 git clone https://github.com/getloopscale/loop-cli.git
-cd cli
+cd loop-cli
 npm ci
 npm test
 ```

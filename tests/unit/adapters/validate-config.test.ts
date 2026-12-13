@@ -252,6 +252,22 @@ describe('validateConfig', () => {
       expect(errors.some(e => e.message.includes('always static'))).toBe(true);
     });
 
+    it('explains the render: server error without cluster terms (#99)', () => {
+      const dir = tmpDir();
+      fs.mkdirSync(path.join(dir, 'web'), { recursive: true });
+      const config: LoopScaleYaml = {
+        project: 'test',
+        apps: {
+          web: { path: 'web', framework: 'react', type: 'frontend', port: null, render: 'server' },
+        },
+      };
+      const { errors } = validateConfig(config, dir);
+      const renderError = errors.find(e => e.field === 'apps.web.render');
+      expect(renderError?.message).toBe(
+        "App 'web': frontend apps are always static (served from a CDN, no server process). Remove 'render: server'. If you need a server process, use 'type: server' instead.",
+      );
+    });
+
     it('should accept frontend with explicit render: static', () => {
       const dir = tmpDir();
       fs.mkdirSync(path.join(dir, 'web'), { recursive: true });
