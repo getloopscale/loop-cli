@@ -14,7 +14,7 @@ import { Command, CommanderError } from 'commander';
 import { initTracing, shutdownTracing, getTracer, SpanStatusCode } from './tracing';
 
 import { ConfigStore } from './config/store';
-import { getDefaultApiUrl, getCloudUrl } from './config/constants';
+import { getDefaultApiUrl, getCloudUrl, isApiUrlSet, ApiUrlNotSetError } from './config/constants';
 import { ApiClient } from './api/client';
 import { Formatter } from './output/formatter';
 import { ensureFreshToken } from './auth/token-refresh';
@@ -113,9 +113,6 @@ export function createProgram(): Command {
 
   const configStore = ConfigStore.default();
   const isCI = Formatter.detectCI();
-  const apiUrl = getDefaultApiUrl();
-  const cloudUrl = getCloudUrl();
-
   const writeTo = (msg: string): void => {
     process.stdout.write(msg + '\n');
   };
@@ -146,17 +143,32 @@ export function createProgram(): Command {
     writeTo,
     writeError,
     mkApiClient: (baseURL?: string) => new ApiClient({
-      baseURL: baseURL ?? apiUrl,
+      baseURL: baseURL ?? getDefaultApiUrl(),
       token: configStore.getToken() ?? undefined,
       onUnauthorized: handleUnauthorized,
     }),
     getToken: () => configStore.getToken(),
     getGlobalOpts: () => program.opts(),
     handleUnauthorized,
-    apiUrl,
-    cloudUrl,
+    // Read when an action needs them, never here: LOOPSCALE_URL has no default (#92).
+    get apiUrl() { return getDefaultApiUrl(); },
+    get cloudUrl() { return getCloudUrl(); },
     withTimeout,
   };
+
+  // Commands that need the API refuse before they start when LOOPSCALE_URL is not set (#92).
+  // The root action is skipped: it re-parses as `deploy`, which is checked then.
+  program.hook('preAction', (_root, actionCommand) => {
+    if (actionCommand === program || !needsApi(actionCommand) || isApiUrlSet()) return;
+    const err = new ApiUrlNotSetError();
+    if (program.opts().json) {
+      writeTo(JSON.stringify({ error: err.message, code: err.code, exit_code: 1 }));
+    } else {
+      writeError(err.message);
+    }
+    process.exitCode = 1;
+    throw new CommanderError(1, 'loopscale.apiUrlNotSet', err.message);
+  });
 
   // Register all command groups
   registerAuthCommands(deps);
@@ -313,6 +325,17 @@ export async function run(cli: Command, argv: string[]): Promise<void> {
 function throwInsteadOfExiting(cmd: Command): void {
   cmd.exitOverride();
   cmd.commands.forEach(throwInsteadOfExiting);
+}
+
+/** Commands that work without the API: they only touch local files. */
+const LOCAL_COMMANDS = new Set(['init', 'validate', 'logout', 'doctor']);
+
+/** Whether the command, or the group it belongs to, talks to the API. */
+function needsApi(cmd: Command): boolean {
+  for (let c: Command | null = cmd; c !== null && c.parent !== null; c = c.parent) {
+    if (LOCAL_COMMANDS.has(c.name())) return false;
+  }
+  return true;
 }
 
 /** The first argument when it names a known command, else "unknown". Never a free value. */

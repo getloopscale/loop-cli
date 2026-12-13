@@ -85,9 +85,10 @@ You also need [LoopZero](https://github.com/getloopscale/loopzero) so `loopscale
 build the `.loopscale/services.json` artifact automatically. In typical LoopZero
 projects it is already a dev dependency (`npm install loopzero`).
 
-Then drive it end to end:
+Point the CLI at the LoopScale API, then drive it end to end:
 
 ```bash
+export LOOPSCALE_URL=https://app.staging.getloopscale.com/engine
 loopscale login                    # authenticate once per machine
 loopscale                          # zero-config deploy — build + upload + stream
 loopscale status                   # current release state
@@ -104,7 +105,7 @@ loopscale rollback                 # restore the previous release
 | Variable | Effect | Default |
 |---|---|---|
 | `LOOPSCALE_TOKEN` | Token used instead of the stored login (CI) | unset |
-| `LOOPSCALE_URL` | API base URL | `http://localhost:8080` |
+| `LOOPSCALE_URL` | API base URL. Required by every command that calls the API | none |
 | `LOOPSCALE_CLOUD_URL` | Auth service base URL | value of `LOOPSCALE_URL` |
 | `LOOPSCALE_DASHBOARD_URL` | Dashboard URL shown in sign-in hints | `https://app.getloopscale.com` |
 | `LOOPSCALE_API_TIMEOUT` | API request timeout (ms) | `30000` |

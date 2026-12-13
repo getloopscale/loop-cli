@@ -4,6 +4,7 @@
 import { EXIT_CODES } from '../lib/exit-codes';
 import { guessContentType } from '../lib/content-type';
 import { httpStatusOf } from './storage-sync';
+import { classifyNetworkError } from '../output/error-message';
 
 export interface StorageListResult {
   files: Array<{ path: string; size: number; content_type: string }>;
@@ -179,6 +180,12 @@ export class StorageCommand {
     if (status === 400) {
       this.deps.writeError(message);
       return EXIT_CODES.USAGE;
+    }
+    const net = classifyNetworkError(err);
+    if (net.isNetwork) {
+      // Name the URL the CLI tried (#92).
+      this.deps.writeError(net.message);
+      return EXIT_CODES.PARTIAL;
     }
     this.deps.writeError('Storage is temporarily unavailable. Please try again.');
     return EXIT_CODES.PARTIAL;

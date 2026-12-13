@@ -94,6 +94,41 @@ export interface ApiClientOptions {
   onUnauthorized?: () => Promise<string | null>;
 }
 
+/** The network error and its socket cause, e.g. "fetch failed (connect ECONNREFUSED 127.0.0.1:1)". */
+function describeNetworkFailure(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause instanceof Error ? err.cause.message : '';
+  return cause && !err.message.includes(cause) ? `${err.message} (${cause})` : err.message;
+}
+
+/** Whether a fetch failed before any response: refused, reset, DNS failure or timeout. */
+export function isNetworkFailure(err: unknown): boolean {
+  return err instanceof Error && (
+    err.message.includes('ECONNRESET') ||
+    err.message.includes('ECONNREFUSED') ||
+    err.message.includes('fetch failed') ||
+    err.name === 'TimeoutError'
+  );
+}
+
+/**
+ * The API did not answer: refused, reset, DNS or timeout. The message names the base URL the
+ * client tried (#92), so a wrong LOOPSCALE_URL shows up in the error itself, and keeps the
+ * network reason ("fetch failed", "ECONNREFUSED") that callers match on.
+ */
+export class ApiUnreachableError extends Error {
+  readonly url: string;
+  readonly reason: string;
+
+  constructor(url: string, cause: unknown) {
+    const reason = describeNetworkFailure(cause);
+    super(`Cannot reach the LoopScale API at ${url}: ${reason}`, { cause });
+    this.name = 'ApiUnreachableError';
+    this.url = url;
+    this.reason = reason;
+  }
+}
+
 /**
  * Where a person changes plan, from the `upgrade_url` of a 402. The API sends a path of the
  * dashboard (`/billing`) or an absolute URL; anything else falls back to the billing page.
@@ -376,12 +411,7 @@ export class ApiClient {
         }
 
         // Network errors (ECONNRESET, ECONNREFUSED, etc.) — retry
-        const isNetworkError = err instanceof Error && (
-          err.message.includes('ECONNRESET') ||
-          err.message.includes('ECONNREFUSED') ||
-          err.message.includes('fetch failed') ||
-          err.name === 'TimeoutError'
-        );
+        const isNetworkError = isNetworkFailure(err);
 
         const network = connectionRefused(err) ? 'refused' : 'other';
         if (isNetworkError && attempt < this.maxRetries && mayRepeat(method, headers, { network })) {
@@ -390,6 +420,9 @@ export class ApiClient {
           continue;
         }
 
+        if (isNetworkError) {
+          throw new ApiUnreachableError(this.baseURL, err);
+        }
         throw err;
       }
     }

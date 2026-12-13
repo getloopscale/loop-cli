@@ -17,7 +17,7 @@ import { promptConfirm } from '../output/prompt-confirm';
 import { CommandDeps } from './types';
 
 export function registerPreviewCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   const previewCmd = program
     .command('preview')
@@ -29,9 +29,9 @@ export function registerPreviewCommands(deps: CommandDeps): void {
     .description('List preview environments for the current project')
     .action(async () => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
-      const previewDeps = createPreviewDeps(apiClient, configStore, apiUrl, writeTo, writeError, isCI);
+      const previewDeps = createPreviewDeps(apiClient, configStore, deps.apiUrl, writeTo, writeError, isCI);
 
       const cmd = new PreviewListCommand(previewDeps);
       const exitCode = await withTimeout(
@@ -55,9 +55,9 @@ export function registerPreviewCommands(deps: CommandDeps): void {
     .description('Show details of a preview environment')
     .action(async (id: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
-      const previewDeps = createPreviewDeps(apiClient, configStore, apiUrl, writeTo, writeError, isCI);
+      const previewDeps = createPreviewDeps(apiClient, configStore, deps.apiUrl, writeTo, writeError, isCI);
 
       const cmd = new PreviewInspectCommand(previewDeps);
       const exitCode = await withTimeout(
@@ -82,9 +82,9 @@ export function registerPreviewCommands(deps: CommandDeps): void {
     .option('--yes', 'Skip confirmation prompt')
     .action(async (id: string, cmdOpts: { yes?: boolean }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
-      const previewDeps = createPreviewDeps(apiClient, configStore, apiUrl, writeTo, writeError, isCI);
+      const previewDeps = createPreviewDeps(apiClient, configStore, deps.apiUrl, writeTo, writeError, isCI);
 
       const cmd = new PreviewDeleteCommand(previewDeps);
       const exitCode = await withTimeout(

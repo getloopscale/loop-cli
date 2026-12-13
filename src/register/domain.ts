@@ -41,7 +41,7 @@ function makeDomainDeps(apiClient: ApiClient, writeTo: (m: string) => void, writ
 }
 
 export function registerDomainCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
   const getToken = () => configStore.getToken();
 
   const domainCmd = program
@@ -56,7 +56,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .requiredOption('--env <name>', 'Environment name')
     .action(async (domain: string, opts: { project: string; app: string; env: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
       const cmd = new DomainAddCommand(makeDomainDeps(apiClient, writeTo, writeError, getToken));
 
       process.exitCode = await withTimeout(
@@ -75,7 +75,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .description('Verify DNS records for a custom domain')
     .action(async (domain: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
       const cmd = new DomainVerifyCommand(makeDomainDeps(apiClient, writeTo, writeError, getToken));
 
       process.exitCode = await withTimeout(
@@ -94,7 +94,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .description('Show custom domain status and details')
     .action(async (domain: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
       const cmd = new DomainStatusCommand(makeDomainDeps(apiClient, writeTo, writeError, getToken));
 
       process.exitCode = await withTimeout(
@@ -116,7 +116,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .option('--env <name>', 'Filter by environment')
     .action(async (opts: { project?: string; app?: string; env?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
       const cmd = new DomainListCommand(makeDomainDeps(apiClient, writeTo, writeError, getToken));
 
       process.exitCode = await withTimeout(
@@ -136,7 +136,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .option('--yes', 'Skip confirmation prompt')
     .action(async (domain: string, opts: { yes?: boolean }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
       const cmd = new DomainRemoveCommand(makeDomainDeps(apiClient, writeTo, writeError, getToken));
 
       process.exitCode = await withTimeout(
@@ -155,7 +155,7 @@ export function registerDomainCommands(deps: CommandDeps): void {
     .description('List DNS records for a Cloudflare-managed domain')
     .action(async (domain: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new DomainDNSCommand({
         ...makeDomainDeps(apiClient, writeTo, writeError, getToken),

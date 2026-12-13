@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 
-import { ApiClient, ApiError } from '../api/client';
+import { ApiClient, ApiError, ApiUnreachableError } from '../api/client';
 import { LoginCommand } from '../commands/login';
 import { LogoutCommand } from '../commands/logout';
 import { WhoamiCommand } from '../commands/whoami';
@@ -12,7 +12,7 @@ import { promptConfirm } from '../output/prompt-confirm';
 import { CommandDeps } from './types';
 
 export function registerAuthCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, cloudUrl } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts } = deps;
 
   // --- login ---
   program
@@ -42,7 +42,7 @@ export function registerAuthCommands(deps: CommandDeps): void {
           configStore.saveToken(token, email, team, refreshToken, expiresIn),
         executeDeviceFlow: () => executeDeviceCodeFlow({
           fetchFn: globalThis.fetch,
-          baseURL: cloudUrl,
+          baseURL: deps.cloudUrl,
           openBrowser,
           writeTo,
           writeError,
@@ -53,7 +53,7 @@ export function registerAuthCommands(deps: CommandDeps): void {
           // sign-up). Falls back to engine API /api/v1/auth/whoami for
           // service tokens issued internally.
           try {
-            const cloudResp = await globalThis.fetch(`${cloudUrl}/v1/auth/me`, {
+            const cloudResp = await globalThis.fetch(`${deps.cloudUrl}/v1/auth/me`, {
               headers: { Authorization: `Bearer ${token}` },
               signal: AbortSignal.timeout(5000),
             });
@@ -67,7 +67,7 @@ export function registerAuthCommands(deps: CommandDeps): void {
 
           try {
             const client = new ApiClient({
-              baseURL: apiUrl,
+              baseURL: deps.apiUrl,
               token,
             });
             const result = await client.get<{
@@ -84,6 +84,9 @@ export function registerAuthCommands(deps: CommandDeps): void {
               teams: [result.team],
             };
           } catch (err) {
+            if (err instanceof ApiUnreachableError) {
+              return { valid: false, email: null, teams: [], serverError: true, unreachableUrl: err.url };
+            }
             const errMsg = (err as Error).message || '';
             if (errMsg.includes('ECONNREFUSED') || errMsg.includes('ETIMEDOUT') ||
                 errMsg.includes('ENOTFOUND') || errMsg.includes('fetch failed')) {
@@ -150,7 +153,7 @@ export function registerAuthCommands(deps: CommandDeps): void {
         getEmail: () => configStore.getEmail(),
         getTeam: () => configStore.getTeam(),
         verifyToken: async (token: string) => {
-          const client = new ApiClient({ baseURL: apiUrl, token });
+          const client = new ApiClient({ baseURL: deps.apiUrl, token });
           try {
             // AUDIT-10: forward username so the command can fall back when
             // email is empty (service-account tokens).
@@ -198,7 +201,7 @@ export function registerAuthCommands(deps: CommandDeps): void {
             getEmail: () => configStore.getEmail(),
             getTeam: () => configStore.getTeam(),
             refreshFn: (refreshToken) =>
-              refreshAccessToken(globalThis.fetch, cloudUrl, refreshToken),
+              refreshAccessToken(globalThis.fetch, deps.cloudUrl, refreshToken),
             writeTo,
             writeError,
           });

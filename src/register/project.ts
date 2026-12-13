@@ -11,7 +11,7 @@ import { promptConfirm } from '../output/prompt-confirm';
 import { CommandDeps } from './types';
 
 export function registerProjectCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   const projectCmd = program
     .command('project')
@@ -24,7 +24,7 @@ export function registerProjectCommands(deps: CommandDeps): void {
     .option('--yes', 'Skip confirmation prompt (required in CI)')
     .action(async (name: string, cmdOpts: { env?: string; yes?: boolean }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const deleteCmd = new ProjectDeleteCommand({
         getToken: () => configStore.getToken(),
@@ -65,7 +65,7 @@ export function registerProjectCommands(deps: CommandDeps): void {
     .description('List all projects for the current team')
     .action(async () => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new ProjectListCommand({
         getToken: () => configStore.getToken(),
@@ -95,7 +95,7 @@ export function registerProjectCommands(deps: CommandDeps): void {
     .description('Show detailed information about a project')
     .action(async (name: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new ProjectInspectCommand({
         getToken: () => configStore.getToken(),
@@ -128,7 +128,7 @@ export function registerProjectCommands(deps: CommandDeps): void {
     .description('Create a new project')
     .action(async (name: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new ProjectCreateCommand({
         getToken: () => configStore.getToken(),

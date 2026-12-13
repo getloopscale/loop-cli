@@ -850,3 +850,24 @@ function flushMicrotasks(): Promise<void> {
     jest.requireActual<typeof import('timers')>('timers').setImmediate(resolve);
   });
 }
+
+describe('SSE connection failure (#92)', () => {
+  it('reports the stream URL it could not reach', async () => {
+    const url = 'http://127.0.0.1:1/engine/api/v1/builds/b1/stream';
+    const errors: Error[] = [];
+    const fetchFn = jest.fn().mockRejectedValue(new TypeError('fetch failed'));
+    const client = new SSEClient({
+      url,
+      onEvent: () => {},
+      onError: (err) => errors.push(err),
+      reconnectDelay: 1,
+      maxRetries: 1,
+      fetchFn,
+    });
+
+    await client.connect();
+    client.close();
+
+    expect(errors[0].message).toBe(`Cannot reach the LoopScale API at ${url}: fetch failed`);
+  });
+});

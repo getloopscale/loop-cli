@@ -66,8 +66,8 @@ export async function executeDeviceCodeFlow(deps: DeviceFlowDeps): Promise<Token
 
   // Step 1: Request device code
   const authResp = await requestDeviceCode(deps.fetchFn, baseURL);
-  if (!authResp) {
-    deps.writeError('Failed to start authentication. Check your connection and try again.');
+  if ('failure' in authResp) {
+    deps.writeError(authResp.failure);
     return null;
   }
 
@@ -93,6 +93,10 @@ export async function executeDeviceCodeFlow(deps: DeviceFlowDeps): Promise<Token
     attempts++;
 
     const result = await pollDeviceToken(deps.fetchFn, baseURL, authResp.device_code);
+    if (result !== null && 'unreachable' in result) {
+      deps.writeError(unreachableMessage(baseURL, result.unreachable));
+      return null;
+    }
     if (result === null) {
       // Unrecoverable error — stop polling
       deps.writeError('Authentication failed. Try again with `loopscale login`.');
@@ -120,22 +124,40 @@ export async function executeDeviceCodeFlow(deps: DeviceFlowDeps): Promise<Token
   return null;
 }
 
+/** A connection failure that names the URL the CLI tried (#92). */
+function unreachableMessage(baseURL: string, reason: string): string {
+  return `Cannot reach the LoopScale API at ${baseURL}: ${reason}. Check LOOPSCALE_URL and your connection.`;
+}
+
+function networkReason(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause instanceof Error ? err.cause.message : '';
+  return cause && !err.message.includes(cause) ? `${err.message} (${cause})` : err.message;
+}
+
 async function requestDeviceCode(
   fetchFn: DeviceFlowDeps['fetchFn'],
   baseURL: string,
-): Promise<DeviceAuthResponse | null> {
+): Promise<DeviceAuthResponse | { failure: string }> {
+  let resp: Response;
   try {
-    const resp = await fetchFn(`${baseURL}/v1/auth/device/authorize`, {
+    resp = await fetchFn(`${baseURL}/v1/auth/device/authorize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
     });
-
-    if (!resp.ok) return null;
+  } catch (err) {
+    debugError('auth:requestDeviceCode', err);
+    return { failure: unreachableMessage(baseURL, networkReason(err)) };
+  }
+  if (!resp.ok) {
+    return { failure: `Failed to start authentication at ${baseURL} (HTTP ${resp.status}). Try again.` };
+  }
+  try {
     return await resp.json() as DeviceAuthResponse;
   } catch (err) {
     debugError('auth:requestDeviceCode', err);
-    return null;
+    return { failure: `Failed to start authentication at ${baseURL}: the response was not valid JSON. Try again.` };
   }
 }
 
@@ -143,14 +165,20 @@ async function pollDeviceToken(
   fetchFn: DeviceFlowDeps['fetchFn'],
   baseURL: string,
   deviceCode: string,
-): Promise<TokenResponse | PollStatusResponse | null> {
+): Promise<TokenResponse | PollStatusResponse | { unreachable: string } | null> {
+  let resp: Response;
   try {
-    const resp = await fetchFn(`${baseURL}/v1/auth/device/token`, {
+    resp = await fetchFn(`${baseURL}/v1/auth/device/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device_code: deviceCode }),
       signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
     });
+  } catch (err) {
+    debugError('auth:pollDeviceToken', err);
+    return { unreachable: networkReason(err) };
+  }
+  try {
 
     if (!resp.ok) return null;
     const data = await resp.json() as Record<string, unknown>;
