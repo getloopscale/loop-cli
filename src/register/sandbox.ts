@@ -11,13 +11,13 @@ import { CommandDeps } from './types';
 const SANDBOX_LIST_LIMIT = 200;
 
 export function registerSandboxCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, cloudUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   // The console serves /v1/sandboxes at its root, beside /v1/auth, and not under the
   // /engine proxy that LOOPSCALE_URL usually ends with.
   const sandboxClient = (): ApiClient =>
     new ApiClient({
-      baseURL: stripEngineSuffix(cloudUrl),
+      baseURL: stripEngineSuffix(deps.cloudUrl),
       token: configStore.getToken() ?? undefined,
       onUnauthorized: handleUnauthorized,
     });

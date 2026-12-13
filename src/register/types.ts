@@ -29,11 +29,11 @@ export interface CommandDeps {
   /** onUnauthorized callback for ApiClient refresh. */
   handleUnauthorized: () => Promise<string | null>;
 
-  /** Default API base URL. */
-  apiUrl: string;
+  /** API base URL from LOOPSCALE_URL. Read it inside an action: it throws ApiUrlNotSetError when unset (#92). */
+  readonly apiUrl: string;
 
-  /** Cloud service base URL. */
-  cloudUrl: string;
+  /** Auth service base URL. Read it inside an action, like apiUrl. */
+  readonly cloudUrl: string;
 
   /** withTimeout wrapper. */
   withTimeout: <T>(promise: Promise<T>, ms: number, message: string) => Promise<T>;

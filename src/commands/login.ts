@@ -8,6 +8,8 @@ export interface TokenValidationResult {
   email: string | null;
   teams: string[];
   serverError?: boolean;
+  /** Set when the API did not answer: the URL the CLI tried (#92). */
+  unreachableUrl?: string;
 }
 
 export interface DeviceFlowResult {
@@ -93,6 +95,14 @@ export class LoginCommand {
     const result = await this.deps.validateToken(opts.token);
 
     if (!result.valid || !result.email) {
+      if (result.unreachableUrl) {
+        return this.exitWithError(
+          opts,
+          `Cannot reach the LoopScale API at ${result.unreachableUrl}. Check LOOPSCALE_URL and your connection.`,
+          4,
+          'SERVICE_UNAVAILABLE',
+        );
+      }
       if (result.serverError) {
         return this.exitWithError(opts, 'Service temporarily unavailable. Try again in a moment.', 4, 'SERVICE_UNAVAILABLE');
       } else {

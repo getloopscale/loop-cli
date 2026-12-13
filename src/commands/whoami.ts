@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 
+import { classifyNetworkError } from '../output/error-message';
+
 // CHG-2026-04-23-AUDIT-10: API now returns `username` (from users.username
 // column, migration 000037). Used as display fallback when email is empty —
 // common for OAuth2 client_credentials tokens (service accounts have no
@@ -64,7 +66,8 @@ export class WhoamiCommand {
         apiResult = await this.deps.verifyToken(token);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        const message = `Cannot reach API: ${reason}. Check LOOPSCALE_URL.`;
+        const net = classifyNetworkError(err);
+        const message = net.isNetwork ? net.message : `Cannot reach API: ${reason}. Check LOOPSCALE_URL.`;
         if (opts.json) {
           this.deps.writeTo(JSON.stringify({
             authenticated: false,

@@ -9,7 +9,7 @@ import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { CommandDeps } from './types';
 
 export function registerScaleCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   program
     .command('scale')
@@ -32,7 +32,7 @@ export function registerScaleCommands(deps: CommandDeps): void {
     }) => {
       const globalOpts = getGlobalOpts();
       const jsonMode = Boolean(cmdOpts.json || globalOpts.json);
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const scaleCmd = new ScaleCommand({
         getToken: () => configStore.getToken(),

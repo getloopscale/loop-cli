@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 
+import { ApiUnreachableError } from '../api/client';
+
 /**
  * Helpers for building user-facing error messages.
  *
@@ -90,6 +92,13 @@ const NETWORK_MARKERS = [
 export function classifyNetworkError(err: unknown): NetworkErrorClassification {
   if (!(err instanceof Error)) {
     return { isNetwork: false, message: '' };
+  }
+  // ApiClient wraps network failures with the URL it tried (#92).
+  if (err instanceof ApiUnreachableError) {
+    return {
+      isNetwork: true,
+      message: formatErrorMessage(`Cannot reach the LoopScale API at ${err.url}`, err.reason, 'Check LOOPSCALE_URL'),
+    };
   }
   const raw = err.message ?? '';
   const hit = NETWORK_MARKERS.some((m) => raw.includes(m));

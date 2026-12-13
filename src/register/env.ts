@@ -10,7 +10,7 @@ import { API_REQUEST_TIMEOUT_MS } from '../config/constants';
 import { CommandDeps } from './types';
 
 export function registerEnvCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   const envCmd = program
     .command('env')
@@ -22,7 +22,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Filter environments by project name')
     .action(async (cmdOpts: { project?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new EnvListCommand({
         getToken: () => configStore.getToken(),
@@ -54,7 +54,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Project the environment belongs to (required)')
     .action(async (name: string, cmdOpts: { project?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new EnvCreateCommand({
         getToken: () => configStore.getToken(),
@@ -92,7 +92,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Project the environment belongs to')
     .action(async (name: string, cmdOpts: { confirm?: string; yes?: boolean; project?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new EnvDeleteCommand({
         getToken: () => configStore.getToken(),
@@ -132,7 +132,7 @@ export function registerEnvCommands(deps: CommandDeps): void {
     .description('Show detailed information about an environment')
     .action(async (name: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new EnvInspectCommand({
         getToken: () => configStore.getToken(),

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI no longer falls back to `http://localhost:8080` when `LOOPSCALE_URL` is not set. A command that calls the API now stops before it starts and says how to set it, with an example; `init`, `validate`, `logout`, `doctor`, `--help` and `--version` work without it. If you relied on the old default, run `export LOOPSCALE_URL=http://localhost:8080`. (#92)
+
+### Fixed
+
+- Connection errors name the API URL the CLI tried, including `login`, `login --token`, `whoami`, `deploy`, `logs --follow`, `storage` and `doctor`. `login --token` reported "Service temporarily unavailable" when it could not connect at all. (#92)
+- `loopscale doctor` reports a `loopscale.yaml` that does not parse as a failed check with the parse error. It said the file was present and valid. (#104)
+
 ## [0.5.6] - 2026-12-13
 
 ### Fixed

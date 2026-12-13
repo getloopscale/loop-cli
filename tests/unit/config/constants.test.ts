@@ -54,15 +54,19 @@ describe('CLI config/constants', () => {
       expect(constants.getDefaultApiUrl()).toBe('https://api.example.com');
     });
 
-    it('should return fallback when no URL env vars set', () => {
+    it('throws ApiUrlNotSetError with an example when LOOPSCALE_URL is not set (#92)', () => {
       const constants = loadConstants();
-      expect(constants.getDefaultApiUrl()).toBe('http://localhost:8080');
+      expect(() => constants.getDefaultApiUrl()).toThrow(constants.ApiUrlNotSetError);
+      expect(() => constants.getDefaultApiUrl()).toThrow(
+        'LOOPSCALE_URL is not set. Set it to the LoopScale API URL, for example:\n' +
+        '  export LOOPSCALE_URL=https://app.staging.getloopscale.com/engine',
+      );
     });
 
-    it('should return fallback when LOOPSCALE_URL is empty string', () => {
+    it('treats an empty LOOPSCALE_URL as not set (#92)', () => {
       process.env.LOOPSCALE_URL = '';
       const constants = loadConstants();
-      expect(constants.getDefaultApiUrl()).toBe('http://localhost:8080');
+      expect(() => constants.getDefaultApiUrl()).toThrow(constants.ApiUrlNotSetError);
     });
   });
 
@@ -80,16 +84,9 @@ describe('CLI config/constants', () => {
       expect(constants.getCloudUrl()).toBe('https://api.example.com');
     });
 
-    it('should return fallback when no URL env vars set', () => {
+    it('throws ApiUrlNotSetError when neither URL is set (#92)', () => {
       const constants = loadConstants();
-      expect(constants.getCloudUrl()).toBe('http://localhost:8080');
-    });
-  });
-
-  describe('DEFAULT_API_URL_FALLBACK', () => {
-    it('should be localhost:8080', () => {
-      const constants = loadConstants();
-      expect(constants.DEFAULT_API_URL_FALLBACK).toBe('http://localhost:8080');
+      expect(() => constants.getCloudUrl()).toThrow(constants.ApiUrlNotSetError);
     });
   });
 

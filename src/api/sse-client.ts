@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 
-import { ApiError } from './client';
+import { ApiError, ApiUnreachableError, isNetworkFailure } from './client';
 import {
   SSE_RECONNECT_DELAY_MS,
   SSE_POLL_INTERVAL_MS,
@@ -186,10 +186,16 @@ export class SSEClient {
       headers['Last-Event-ID'] = this.lastEventId;
     }
 
-    const response = await this.fetchFn(this.url, {
-      headers,
-      signal: this.abortController.signal,
-    });
+    let response: Response;
+    try {
+      response = await this.fetchFn(this.url, {
+        headers,
+        signal: this.abortController.signal,
+      });
+    } catch (err) {
+      // Name the URL the stream tried (#92).
+      throw isNetworkFailure(err) ? new ApiUnreachableError(this.url, err) : err;
+    }
 
     if (!response.ok) {
       throw new ApiError(
@@ -367,9 +373,14 @@ export class SSEClient {
       }
 
       try {
-        const response = await this.fetchFn(url, {
-          headers: this.headers,
-        });
+        let response: Response;
+        try {
+          response = await this.fetchFn(url, {
+            headers: this.headers,
+          });
+        } catch (err) {
+          throw isNetworkFailure(err) ? new ApiUnreachableError(url, err) : err;
+        }
 
         if (!response.ok) {
           const apiError = new ApiError(

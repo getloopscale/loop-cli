@@ -12,7 +12,7 @@ import { API_REQUEST_TIMEOUT_MS, stripEngineSuffix } from '../config/constants';
 import { CommandDeps } from './types';
 
 export function registerTeamCommands(deps: CommandDeps): void {
-  const { program, configStore, writeTo, writeError, getGlobalOpts, apiUrl, cloudUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   const teamCmd = program
     .command('team')
@@ -26,7 +26,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
       // The route lives on the console root, like the sandbox routes, so it works when
       // LOOPSCALE_URL ends in /engine.
       const consoleClient = new ApiClient({
-        baseURL: stripEngineSuffix(cloudUrl),
+        baseURL: stripEngineSuffix(deps.cloudUrl),
         token: configStore.getToken() ?? undefined,
         onUnauthorized: handleUnauthorized,
       });
@@ -57,7 +57,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
     .description('List all team members')
     .action(async () => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new TeamListCommand({
         getToken: () => configStore.getToken(),
@@ -88,7 +88,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
     .option('--role <role>', 'Role to assign (member or admin)', 'member')
     .action(async (username: string, cmdOpts: { role?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new TeamAddCommand({
         getToken: () => configStore.getToken(),
@@ -118,7 +118,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
     .description('Remove a member from the team')
     .action(async (username: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new TeamRemoveCommand({
         getToken: () => configStore.getToken(),
@@ -148,7 +148,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
     .description('Change a team member\'s role')
     .action(async (username: string, role: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new TeamRoleCommand({
         getToken: () => configStore.getToken(),
@@ -184,7 +184,7 @@ export function registerTeamCommands(deps: CommandDeps): void {
     .description('Set the active team for subsequent commands')
     .action(async (name: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new TeamSwitchCommand({
         getToken: () => configStore.getToken(),

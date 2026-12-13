@@ -22,7 +22,7 @@ import { uploadSource } from '../adapters/source-upload';
 import { CommandDeps } from './types';
 
 export function registerDeployCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   // --- deploy ---
   program
@@ -51,7 +51,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
         writeError(msg);
       };
       const token = configStore.getToken();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: token ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: token ?? undefined, onUnauthorized: handleUnauthorized });
 
       const deployCmd = new DeployCommand({
         getToken: () => configStore.getToken(),
@@ -75,7 +75,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
           // configStore.getToken() honors the LOOPSCALE_TOKEN env var; the older
           // getConfig()?.token path silently ignored env-only auth (CI mode),
           // which broke `loopscale deploy` whenever no config file was written.
-          uploadSource(apiUrl, configStore.getToken(), bundlePath, servicesJsonPath),
+          uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJsonPath),
         submitBuild: async (input) => {
           const headers: Record<string, string> = {
             'Idempotency-Key': input.idempotencyKey,
@@ -87,15 +87,15 @@ export function registerDeployCommands(deps: CommandDeps): void {
           );
           // F-08: Ensure stream_url is absolute (API returns relative path)
           if (result.stream_url && result.stream_url.startsWith('/')) {
-            result.stream_url = `${apiUrl}${result.stream_url}`;
+            result.stream_url = `${deps.apiUrl}${result.stream_url}`;
           }
           return result;
         },
         connectSSE: (buildId, onEvent) => {
-          const url = `${apiUrl}/api/v1/builds/${buildId}/stream`;
+          const url = `${deps.apiUrl}/api/v1/builds/${buildId}/stream`;
           const client = new SSEClient({
             url,
-            pollUrl: `${apiUrl}/api/v1/builds/${buildId}`,
+            pollUrl: `${deps.apiUrl}/api/v1/builds/${buildId}`,
             headers: token ? { Authorization: `Bearer ${token}` } : {},
             onEvent: (sseEvent) => {
               onEvent({ type: sseEvent.event, data: sseEvent.data });
@@ -227,7 +227,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const statusCmd = new StatusCommand({
         getToken: () => configStore.getToken(),
@@ -274,7 +274,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const logsCmd = new LogsCommand({
         getToken: () => configStore.getToken(),
@@ -313,7 +313,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
         // SSE log streaming for --follow mode
         streamLogs: (buildID, onLine, onError, onClose) => {
           const token = configStore.getToken();
-          const streamUrl = `${apiUrl}/api/v1/builds/${encodeURIComponent(buildID)}/logs/stream`;
+          const streamUrl = `${deps.apiUrl}/api/v1/builds/${encodeURIComponent(buildID)}/logs/stream`;
           const client = new SSEClient({
             url: streamUrl,
             headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -341,7 +341,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
           params.set('env', env);
           if (app) params.set('app', app);
           if (since) params.set('since', since);
-          const streamUrl = `${apiUrl}/api/v1/projects/${encodeURIComponent(project)}/logs/stream?${params.toString()}`;
+          const streamUrl = `${deps.apiUrl}/api/v1/projects/${encodeURIComponent(project)}/logs/stream?${params.toString()}`;
           const client = new SSEClient({
             url: streamUrl,
             headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -407,7 +407,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--no-wait', 'Return right after the rollback is accepted')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const rollbackCmd = new RollbackCommand({
         getToken: () => configStore.getToken(),
@@ -464,7 +464,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .option('--yes', 'Skip confirmation prompt')
     .action(async (cmdOpts) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const promoteCmd = new PromoteCommand({
         getToken: () => configStore.getToken(),
@@ -512,7 +512,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
     .description('Cancel a running or queued build')
     .action(async (buildId: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cancelCmd = new CancelCommand({
         getToken: () => configStore.getToken(),
