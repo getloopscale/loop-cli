@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
 ### Changed
 
 - The CLI no longer falls back to `http://localhost:8080` when `LOOPSCALE_URL` is not set. A command that calls the API now stops before it starts and says how to set it, with an example; `init`, `validate`, `logout`, `doctor`, `--help` and `--version` work without it. If you relied on the old default, run `export LOOPSCALE_URL=http://localhost:8080`. (#92)
