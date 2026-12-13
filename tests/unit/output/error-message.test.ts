@@ -2,6 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { formatErrorMessage, classifyNetworkError } from '../../../src/output/error-message';
+import { ApiUnreachableError } from '../../../src/api/client';
 
 describe('formatErrorMessage', () => {
   it('strips trailing period from err message (no double punctuation)', () => {
@@ -61,6 +62,13 @@ describe('classifyNetworkError', () => {
     const result = classifyNetworkError(new Error('fetch failed'));
     expect(result.isNetwork).toBe(true);
     expect(result.message).toBe('Cannot reach API: fetch failed. Check LOOPSCALE_URL.');
+  });
+
+  it('names the URL the API client tried (#92)', () => {
+    const err = new ApiUnreachableError('http://127.0.0.1:1', new TypeError('fetch failed'));
+    const result = classifyNetworkError(err);
+    expect(result.isNetwork).toBe(true);
+    expect(result.message).toBe('Cannot reach the LoopScale API at http://127.0.0.1:1: fetch failed. Check LOOPSCALE_URL.');
   });
 
   it('detects ECONNREFUSED', () => {

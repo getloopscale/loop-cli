@@ -22,18 +22,39 @@ function envInt(name: string, defaultValue: number): number {
 
 // --- API Connection ---
 
-/**
- * MEET-040: Single URL for all CLI operations.
- * Traefik routes /v1/auth/* → cloud service, /* → engine API.
- *
- * Priority: LOOPSCALE_URL > fallback. The localhost fallback is not a hosted
- * endpoint; which default a customer install should use is open in #92.
- */
-export const DEFAULT_API_URL_FALLBACK = 'http://localhost:8080';
+/** Example shown when LOOPSCALE_URL is missing: the only hosted API today (#92). */
+export const EXAMPLE_API_URL = 'https://app.staging.getloopscale.com/engine';
 
-/** Returns the unified API URL from LOOPSCALE_URL, or the local fallback. */
+/**
+ * Raised when a command needs the API and LOOPSCALE_URL is not set. The CLI has no
+ * default API URL (#92): a released CLI must not talk to localhost by accident.
+ */
+export class ApiUrlNotSetError extends Error {
+  readonly code = 'API_URL_NOT_SET';
+
+  constructor() {
+    super(
+      'LOOPSCALE_URL is not set. Set it to the LoopScale API URL, for example:\n' +
+      `  export LOOPSCALE_URL=${EXAMPLE_API_URL}`,
+    );
+    this.name = 'ApiUrlNotSetError';
+  }
+}
+
+/** Whether LOOPSCALE_URL holds a value. An empty string counts as unset. */
+export function isApiUrlSet(): boolean {
+  return Boolean(process.env.LOOPSCALE_URL);
+}
+
+/**
+ * Single URL for all CLI operations, from LOOPSCALE_URL. Read when a command needs it, never
+ * while the program is assembled, so `init`, `validate`, `--help` and `--version` work without it.
+ */
 export function getDefaultApiUrl(): string {
-  const url = process.env.LOOPSCALE_URL || DEFAULT_API_URL_FALLBACK;
+  const url = process.env.LOOPSCALE_URL;
+  if (!url) {
+    throw new ApiUrlNotSetError();
+  }
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     throw new Error(`Invalid LOOPSCALE_URL: must start with http:// or https://. Got: ${url}`);
   }
@@ -95,9 +116,7 @@ export function getDashboardUrl(): string {
 // --- Cloud Service ---
 
 /**
- * MEET-040: getCloudUrl returns the same base URL as getDefaultApiUrl.
- * Traefik routes /v1/auth/* to cloud service. No separate URL needed.
- * LOOPSCALE_CLOUD_URL overrides it.
+ * The auth service base URL: LOOPSCALE_CLOUD_URL, or the API URL when it is unset.
  */
 export function getCloudUrl(): string {
   const url = process.env.LOOPSCALE_CLOUD_URL;
@@ -107,7 +126,6 @@ export function getCloudUrl(): string {
     }
     return url;
   }
-  // Default: same as API URL (Traefik handles routing)
   return getDefaultApiUrl();
 }
 

@@ -2,6 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { ApiError } from '../api/client';
+import { classifyNetworkError } from '../output/error-message';
 
 export interface AuditEntry {
   action: string;
@@ -76,7 +77,7 @@ export class AuditCommand {
         if (!(err instanceof ApiError)) {
           return this.writeFailure(
             opts,
-            `Cannot reach API: ${err.message}. Check LOOPSCALE_URL.`,
+            classifyNetworkError(err).message || `Cannot reach API: ${err.message}. Check LOOPSCALE_URL.`,
             1,
             'API_UNREACHABLE',
           );

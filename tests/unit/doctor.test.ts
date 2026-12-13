@@ -97,6 +97,22 @@ describe('DoctorCommand', () => {
     });
   });
 
+  describe('token check that cannot reach the API', () => {
+    it('says why, instead of assuming the network is down (#92)', async () => {
+      const lines: string[] = [];
+      const cmd = new DoctorCommand(makeDeps({
+        validateToken: jest.fn(async () => {
+          throw new Error('LOOPSCALE_URL is not set. Set it to the LoopScale API URL');
+        }) as DoctorDeps['validateToken'],
+        writeTo: (m) => { lines.push(m); },
+      }));
+      await cmd.execute({ json: true });
+      const auth = JSON.parse(lines.join('\n')).checks.find((c: { name: string }) => c.name === 'auth');
+      expect(auth.status).toBe('warn');
+      expect(auth.detail).toBe('Could not validate token: LOOPSCALE_URL is not set. Set it to the LoopScale API URL');
+    });
+  });
+
   describe('invalid loopscale.yaml', () => {
     it('reports project_config fail', async () => {
       const cmd = new DoctorCommand(makeDeps({

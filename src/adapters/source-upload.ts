@@ -76,7 +76,7 @@ export async function uploadSource(
     if (isTimeout) {
       // Plan v1.2 T5.1 — preserve cause chain so LOOPSCALE_DEBUG can surface it.
       throw new ApiError(
-        'Upload timed out. Check your connection and try again.',
+        `Upload to the LoopScale API at ${baseURL} timed out. Check your connection and try again.`,
         3,
         0,
         'UPLOAD_TIMEOUT',
@@ -95,7 +95,7 @@ export async function uploadSource(
       cause.includes('ECONNREFUSED')
     ) {
       throw new ApiError(
-        'Could not reach the server. Check your connection and try again.',
+        `Cannot reach the LoopScale API at ${baseURL}: ${message}${cause && !message.includes(cause) ? ` (${cause.replace(/^Error: /, '')})` : ''}. Check LOOPSCALE_URL and your connection.`,
         3,
         0,
         'CONNECTION_REFUSED',
@@ -104,7 +104,7 @@ export async function uploadSource(
     }
 
     throw new ApiError(
-      'Upload failed. Check your connection and try again.',
+      `Upload to the LoopScale API at ${baseURL} failed: ${message}. Check your connection and try again.`,
       3,
       0,
       'UPLOAD_FAILED',

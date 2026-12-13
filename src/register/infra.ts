@@ -41,7 +41,7 @@ function billingUnavailableMessage(): string {
 }
 
 export function registerInfraCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, cloudUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   // --- build ---
   const buildCmd = program
@@ -56,7 +56,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--project <name>', 'Project name (default: the one in loopscale.yaml)')
     .action(async (cmdOpts: { env?: string; limit?: string; project?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const buildListCmd = new BuildListCommand({
         getToken: () => configStore.getToken(),
@@ -94,7 +94,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .description('Show build details')
     .action(async (buildId: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const buildInspectCmd = new BuildInspectCommand({
         getToken: () => configStore.getToken(),
@@ -131,7 +131,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .description('Cancel a running or queued build')
     .action(async (buildId: string) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cancelCmd = new CancelCommand({
         getToken: () => configStore.getToken(),
@@ -169,7 +169,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--app <name>', 'Target app')
     .action(async (nameValue: string, cmdOpts: { env?: string; app?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new SecretSetCommand({
         getToken: () => configStore.getToken(),
@@ -205,7 +205,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--env <name>', 'Target environment', 'production')
     .action(async (cmdOpts: { env?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new SecretListCommand({
         getToken: () => configStore.getToken(),
@@ -241,7 +241,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--yes', 'Skip confirmation')
     .action(async (name: string, cmdOpts: { env?: string; app?: string; yes?: boolean }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const yamlResult = findProjectManifest();
 
@@ -290,7 +290,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--branch <branch>', 'Default branch for production deploys', 'main')
     .option('--installation-id <id>', 'GitHub App installation ID')
     .action(async (opts: { repo?: string; branch?: string; installationId?: string }) => {
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new ConnectCommand({
         getToken: () => configStore.getToken(),
@@ -321,7 +321,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .command('disconnect')
     .description('Disconnect GitHub repository (stop auto-deploy)')
     .action(async () => {
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new DisconnectCommand({
         getToken: () => configStore.getToken(),
@@ -349,7 +349,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .description('Open the billing portal in your browser')
     .action(async () => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: cloudUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.cloudUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new BillingCommand({
         getBilling: async () => apiClient.get('/api/v1/billing'),
@@ -392,7 +392,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
   billingCmd
     .action(async () => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: cloudUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.cloudUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const cmd = new BillingCommand({
         getBilling: async () => apiClient.get('/api/v1/billing'),
@@ -437,7 +437,7 @@ export function registerInfraCommands(deps: CommandDeps): void {
     .option('--since <date>', 'Filter by date (e.g., 2026-04-01)')
     .action(async (cmdOpts: { action?: string; since?: string }) => {
       const globalOpts = getGlobalOpts();
-      const apiClient = new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+      const apiClient = new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
 
       const { AuditCommand } = await import('../commands/audit');
       const cmd = new AuditCommand({

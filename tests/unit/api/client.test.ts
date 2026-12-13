@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
 // Copyright 2025-2026 The LoopScale Authors
 
-import { ApiClient, ApiError } from '../../../src/api/client';
+import { ApiClient, ApiError, ApiUnreachableError } from '../../../src/api/client';
+import { ApiUrlNotSetError } from '../../../src/config/constants';
 
 function fakeFetch(
   status: number,
@@ -93,16 +94,30 @@ describe('ApiClient', () => {
       expect(fetchFn.lastUrl).toBe('http://api.example.com/tenants');
     });
 
-    it('should fallback to localhost:8080 when no env var', () => {
+    it('refuses to build a client without LOOPSCALE_URL instead of using localhost (#92)', () => {
       const originalUrl = process.env.LOOPSCALE_URL;
       delete process.env.LOOPSCALE_URL;
-
-      const client = new ApiClient({ fetchFn: fakeFetch(200) });
-      expect((client as unknown as { baseURL: string }).baseURL).toBe('http://localhost:8080');
-
-      if (originalUrl !== undefined) {
-        process.env.LOOPSCALE_URL = originalUrl;
+      try {
+        expect(() => new ApiClient({ fetchFn: fakeFetch(200) })).toThrow(ApiUrlNotSetError);
+      } finally {
+        if (originalUrl !== undefined) process.env.LOOPSCALE_URL = originalUrl;
       }
+    });
+  });
+
+  describe('connection failures (#92)', () => {
+    it('names the base URL it tried and keeps the network cause', async () => {
+      const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' });
+      const fetchFn = async (): Promise<Response> => { throw new TypeError('fetch failed', { cause: refused }); };
+      const client = new ApiClient({ baseURL: 'http://127.0.0.1:1', fetchFn, maxRetries: 0 });
+
+      const err = await client.get('/api/v1/projects').catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApiUnreachableError);
+      expect((err as Error).message).toBe(
+        'Cannot reach the LoopScale API at http://127.0.0.1:1: fetch failed (connect ECONNREFUSED 127.0.0.1:1)',
+      );
+      expect((err as Error).cause).toBeInstanceOf(TypeError);
     });
   });
 

@@ -85,9 +85,10 @@ You also need [LoopZero](https://github.com/getloopscale/loopzero) so `loopscale
 build the `.loopscale/services.json` artifact automatically. In typical LoopZero
 projects it is already a dev dependency (`npm install loopzero`).
 
-Then drive it end to end:
+Point the CLI at the LoopScale API, then drive it end to end:
 
 ```bash
+export LOOPSCALE_URL=https://app.staging.getloopscale.com/engine
 loopscale login                    # authenticate once per machine
 loopscale                          # zero-config deploy — build + upload + stream
 loopscale status                   # current release state
@@ -104,7 +105,7 @@ loopscale rollback                 # restore the previous release
 | Variable | Effect | Default |
 |---|---|---|
 | `LOOPSCALE_TOKEN` | Token used instead of the stored login (CI) | unset |
-| `LOOPSCALE_URL` | API base URL | `http://localhost:8080` |
+| `LOOPSCALE_URL` | API base URL. Required by every command that calls the API | none |
 | `LOOPSCALE_CLOUD_URL` | Auth service base URL | value of `LOOPSCALE_URL` |
 | `LOOPSCALE_DASHBOARD_URL` | Dashboard URL shown in sign-in hints | `https://app.getloopscale.com` |
 | `LOOPSCALE_API_TIMEOUT` | API request timeout (ms) | `30000` |
@@ -336,7 +337,7 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Pre-release** (`v0.5.6`). The CLI is feature-complete for the core
+> **Pre-release** (`v0.6.0`). The CLI is feature-complete for the core
 > deploy → stream → rollback flow, with the exit-code and `--json` contracts in
 > place and a consumer-driven contract test against the engine API. It is
 > published to npm as `loopscale` (`npm install -g loopscale`). We don't claim it ready for

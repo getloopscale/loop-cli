@@ -10,7 +10,7 @@ import { resolve } from 'path';
 import { execSync } from 'child_process';
 import { readFileSync, existsSync } from 'fs';
 
-import { ApiClient, ApiError } from '../api/client';
+import { ApiClient, ApiError, ApiUnreachableError } from '../api/client';
 import { DoctorCommand } from '../commands/doctor';
 import { DESCRIPTOR_FILE_NAMES, findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { CommandDeps } from './types';
@@ -35,7 +35,7 @@ function findRepoRoot(cwd: string): string {
 }
 
 export function registerDiagnosticsCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts } = deps;
 
   program
     .command('doctor')
@@ -47,7 +47,7 @@ export function registerDiagnosticsCommands(deps: CommandDeps): void {
         getToken: () => configStore.getToken(),
         validateToken: async (token: string) => {
           try {
-            const client = new ApiClient({ baseURL: apiUrl, token });
+            const client = new ApiClient({ baseURL: deps.apiUrl, token });
             const result = await client.get<{ email: string }>('/api/v1/auth/whoami');
             return { valid: true, email: result.email ?? null };
           } catch (err) {
@@ -58,16 +58,23 @@ export function registerDiagnosticsCommands(deps: CommandDeps): void {
           }
         },
         pingAPI: async () => {
+          let url: string;
+          try {
+            url = deps.apiUrl;
+          } catch (err) {
+            // LOOPSCALE_URL is not set (#92): the error says how to set it.
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
           const started = Date.now();
           try {
-            const resp = await globalThis.fetch(`${apiUrl}/api/v1/health`, {
+            const resp = await globalThis.fetch(`${url}/api/v1/health`, {
               signal: AbortSignal.timeout(5000),
             });
             const latencyMs = Date.now() - started;
             if (resp.ok) return { ok: true, latencyMs };
-            return { ok: false, error: `HTTP ${resp.status}`, latencyMs };
+            return { ok: false, error: `HTTP ${resp.status} from ${url}`, latencyMs };
           } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : 'unknown' };
+            return { ok: false, error: new ApiUnreachableError(url, err).message };
           }
         },
         readProjectConfig: () => {
@@ -75,6 +82,10 @@ export function registerDiagnosticsCommands(deps: CommandDeps): void {
           const gitRoot = findRepoRoot(cwd);
           try {
             const result = findLoopScaleYaml(cwd, gitRoot);
+            if (result?.parseError) {
+              // findLoopScaleYaml returns a parse error instead of throwing (#104).
+              return { exists: true, valid: false, error: result.parseError };
+            }
             if (!result) {
               const present = DESCRIPTOR_FILE_NAMES.find((name) => existsSync(resolve(cwd, name)));
               if (present) {

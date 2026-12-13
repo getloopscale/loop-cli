@@ -4,7 +4,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 
-import { ApiClient } from '../api/client';
+import { ApiClient, ApiUnreachableError, isNetworkFailure } from '../api/client';
 import {
   StorageCommand,
   StorageDeps,
@@ -47,14 +47,20 @@ async function httpBinary(
   if (contentType) headers['Content-Type'] = contentType;
   if (body) headers['Content-Length'] = String(body.length);
 
-  const resp = await fetch(url, {
-    method,
-    headers,
-    // Node's undici fetch accepts a Buffer/Uint8Array body; typed loosely to
-    // avoid depending on the DOM BodyInit lib type (not enabled in this tsconfig).
-    body: body ? new Uint8Array(body) : undefined,
-    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
-  } as Parameters<typeof fetch>[1]);
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method,
+      headers,
+      // Node's undici fetch accepts a Buffer/Uint8Array body; typed loosely to
+      // avoid depending on the DOM BodyInit lib type (not enabled in this tsconfig).
+      body: body ? new Uint8Array(body) : undefined,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    } as Parameters<typeof fetch>[1]);
+  } catch (err) {
+    // Name the URL the CLI tried (#92).
+    throw isNetworkFailure(err) ? new ApiUnreachableError(url, err) : err;
+  }
   if (!resp.ok) {
     throw Object.assign(new Error(`storage ${method} failed: ${resp.status}`), { status: resp.status });
   }
@@ -63,20 +69,20 @@ async function httpBinary(
 }
 
 export function registerStorageCommands(deps: CommandDeps): void {
-  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, apiUrl, handleUnauthorized, withTimeout } = deps;
+  const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
 
   const token = () => configStore.getToken() ?? null;
-  const api = () => new ApiClient({ baseURL: apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
+  const api = () => new ApiClient({ baseURL: deps.apiUrl, token: configStore.getToken() ?? undefined, onUnauthorized: handleUnauthorized });
   const enc = encodeURIComponent;
   const objectPath = (p: string) => p.split('/').map(enc).join('/');
 
   const buildDeps = (): StorageDeps => ({
     upload: (path, body, contentType) =>
-      httpBinary('PUT', `${apiUrl}/v1/storage/objects/${objectPath(path)}`, token(), body, contentType).then(() => ({
+      httpBinary('PUT', `${deps.apiUrl}/v1/storage/objects/${objectPath(path)}`, token(), body, contentType).then(() => ({
         path,
         size: body.length,
       })),
-    download: (path) => httpBinary('GET', `${apiUrl}/v1/storage/objects/${objectPath(path)}`, token()),
+    download: (path) => httpBinary('GET', `${deps.apiUrl}/v1/storage/objects/${objectPath(path)}`, token()),
     // MEDIUM-3: follow next_cursor to completion so `loopscale storage list` shows ALL
     // files, not just the first server page.
     list: async (prefix) => {
@@ -169,9 +175,9 @@ export function registerStorageCommands(deps: CommandDeps): void {
       }
       return all;
     },
-    download: (p) => httpBinary('GET', `${apiUrl}/v1/storage/objects/${objectPath(p)}`, token()),
+    download: (p) => httpBinary('GET', `${deps.apiUrl}/v1/storage/objects/${objectPath(p)}`, token()),
     upload: (p, buf, contentType) =>
-      httpBinary('PUT', `${apiUrl}/v1/storage/objects/${objectPath(p)}`, token(), buf, contentType).then(() => undefined),
+      httpBinary('PUT', `${deps.apiUrl}/v1/storage/objects/${objectPath(p)}`, token(), buf, contentType).then(() => undefined),
     del: (p) => api().del<void>(`/v1/storage/objects/${objectPath(p)}`).then(() => undefined),
   });
 

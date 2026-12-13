@@ -4,6 +4,14 @@
 import { ensureFreshToken, TokenRefreshDeps } from '../../src/auth/token-refresh';
 
 describe('Token Refresh', () => {
+  // The refresh endpoint lives at LOOPSCALE_URL, which has no default (#92).
+  const originalUrl = process.env.LOOPSCALE_URL;
+  beforeEach(() => { process.env.LOOPSCALE_URL = 'https://api.example.test'; });
+  afterEach(() => {
+    if (originalUrl === undefined) delete process.env.LOOPSCALE_URL;
+    else process.env.LOOPSCALE_URL = originalUrl;
+  });
+
   function createDeps(overrides: Partial<TokenRefreshDeps> = {}): TokenRefreshDeps {
     return {
       getToken: jest.fn().mockReturnValue('current-token'),
