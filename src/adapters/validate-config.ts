@@ -184,7 +184,7 @@ export function validateConfig(
     if (appType === 'frontend' && app.render === 'server') {
       errors.push({
         field: `apps.${name}.render`,
-        message: `App '${name}': frontend apps are always static (CDN delivery, zero pods). Remove 'render: server'. If you need a server process, use 'type: server' instead.`,
+        message: `App '${name}': frontend apps are always static (served from a CDN, no server process). Remove 'render: server'. If you need a server process, use 'type: server' instead.`,
       });
     }
 
