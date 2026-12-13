@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-13
+
+### Fixed
+
+- `loopscale logs --follow` and `loopscale logs --runtime` no longer drop log lines that arrive close together. The CLI compared the nanosecond line ids as JS numbers, which cannot tell apart ids less than about 256 ns apart, and it also dropped a second line that shared one nanosecond with the first. (#94)
+- `loopscale deploy` now receives the build stream's `stream.timeout` and `JOURNAL_EXPIRED` events. The server sends them with the id `0`, which the CLI treated as an old event and dropped, so after a reconnect it never switched to polling the build status. (#95)
+
 ## [0.5.4] - 2026-12-12
 
 ### Fixed

@@ -24,6 +24,25 @@ function isTerminalBuildStatus(status: string): boolean {
   return TERMINAL_BUILD_STATUSES.has(status);
 }
 
+/** The id the server sends on control events; it names no position in the stream. */
+const NO_POSITION_ID = '0';
+
+const DIGITS_ONLY = /^\d+$/;
+
+/**
+ * Orders two SSE ids: negative, zero or positive as `a` comes before, equals
+ * or follows `b`. Ids that are not both all digits have no order, so any two
+ * different ones count as following (never dropped).
+ */
+function compareEventIds(a: string, b: string): number {
+  if (DIGITS_ONLY.test(a) && DIGITS_ONLY.test(b)) {
+    const left = BigInt(a);
+    const right = BigInt(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  return a === b ? 0 : 1;
+}
+
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 export interface SSEClientOptions {
@@ -45,6 +64,8 @@ export interface SSEClientOptions {
  */
 export class SSEClient {
   private lastEventId: string | null = null;
+  /** Payloads already delivered under lastEventId, to tell a replay from a sibling. */
+  private payloadsAtLastId = new Set<string>();
   private closed = false;
   private switchedToPolling = false;
   private abortController: AbortController | null = null;
@@ -268,14 +289,11 @@ export class SSEClient {
       return;
     }
 
-    // Dedup: skip events with ID <= last seen
-    if (id && this.lastEventId && this.shouldSkip(id, this.lastEventId)) {
+    // Id 0 marks a control event (stream.timeout, JOURNAL_EXPIRED). The
+    // server reads Last-Event-ID 0 as "no position", so the event carries no
+    // resume position: deliver it and keep the one we have.
+    if (id && id !== NO_POSITION_ID && !this.acceptEventId(id, `${event}\n${dataStr}`)) {
       return;
-    }
-
-    // Update last event ID
-    if (id) {
-      this.lastEventId = id;
     }
 
     // Parse data as JSON
@@ -298,16 +316,29 @@ export class SSEClient {
     this.onEvent(sseEvent);
   }
 
-  private shouldSkip(currentId: string, lastId: string): boolean {
-    const current = parseInt(currentId, 10);
-    const last = parseInt(lastId, 10);
-
-    if (!isNaN(current) && !isNaN(last)) {
-      return current <= last;
+  /**
+   * Decides whether an event with this id is new, and if so records it as the
+   * resume position. All-digit ids are compared as BigInt: log ids are
+   * nanosecond timestamps, past 2^53, where a JS number cannot tell ids a few
+   * hundred nanoseconds apart. Other ids have no order, so only an equal id is
+   * checked. An equal id is a replay only when its payload was already
+   * delivered: two log lines can share one nanosecond.
+   */
+  private acceptEventId(id: string, payload: string): boolean {
+    const order = this.lastEventId === null ? 1 : compareEventIds(id, this.lastEventId);
+    if (order < 0) {
+      return false;
     }
-
-    // For non-numeric IDs, only skip exact duplicates
-    return currentId === lastId;
+    if (order === 0) {
+      if (this.payloadsAtLastId.has(payload)) {
+        return false;
+      }
+      this.payloadsAtLastId.add(payload);
+      return true;
+    }
+    this.lastEventId = id;
+    this.payloadsAtLastId = new Set([payload]);
+    return true;
   }
 
   private startPolling(): void {
