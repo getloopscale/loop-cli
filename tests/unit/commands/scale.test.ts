@@ -44,6 +44,37 @@ describe('ScaleCommand', () => {
     });
   });
 
+  describe('delivery status', () => {
+    const outputOf = (deps: ScaleDeps): string =>
+      (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
+
+    it('says a queued scale applies once the running operation ends, with nothing to send again', async () => {
+      const deps = createMockDeps({
+        scale: jest.fn().mockResolvedValue({ app: 'api', replicas: 3, status: 'queued' }),
+      });
+
+      const exitCode = await new ScaleCommand(deps).execute({ app: 'api', replicas: 3 });
+
+      expect(exitCode).toBe(0);
+      const output = outputOf(deps);
+      expect(output).toContain('applies as soon as the change in progress finishes');
+      expect(output).not.toContain('loopscale deploy');
+    });
+
+    it('says a saved scale is read by the first deploy when nothing runs yet', async () => {
+      const deps = createMockDeps({
+        scale: jest.fn().mockResolvedValue({ app: 'api', replicas: 3, status: 'saved' }),
+      });
+
+      const exitCode = await new ScaleCommand(deps).execute({ app: 'api', replicas: 3 });
+
+      expect(exitCode).toBe(0);
+      const output = outputOf(deps);
+      expect(output).toContain('Nothing runs in production yet');
+      expect(output).not.toContain('Update autoscaling in loopscale.yaml');
+    });
+  });
+
   describe('autoscaling', () => {
     it('should configure autoscaling and return exit code 0', async () => {
       const deps = createMockDeps({
