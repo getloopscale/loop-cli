@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-18
+
 ### Changed
 
 - The CLI is now licensed under MIT instead of a proprietary license, like the LoopScale SDKs. You can use, modify and redistribute it under the MIT terms. (#115)
