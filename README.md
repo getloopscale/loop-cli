@@ -14,7 +14,7 @@ REST API: scriptable exit codes, stable `--json` output, zero-config deploys.
 [![Node](https://img.shields.io/badge/node-%E2%89%A522.15-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Commander](https://img.shields.io/badge/Commander.js-12-555?style=flat-square)](https://github.com/tj/commander.js)
 [![npm](https://img.shields.io/badge/npm-loopscale-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/loopscale)
-[![Status](https://img.shields.io/badge/status-pre--release-orange?style=flat-square)](#status)
+[![Status](https://img.shields.io/badge/status-beta-blue?style=flat-square)](#status)
 
 [Quickstart](#quickstart) · [Why](#why-loopscale-cli) · [Commands](#commands) · [CI/CD](#cicd) · [Contracts](#contracts) · [Architecture](#architecture) · [Comparison](#comparison) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
@@ -71,7 +71,7 @@ fast to install, and decoupled from the platform's internals.
 
 ## Quickstart
 
-LoopScale CLI runs on **Node ≥ 22.15**. It is **pre-release**.
+LoopScale CLI runs on **Node ≥ 22.15** and is in **beta**.
 
 ```bash
 # Pinned in your project (recommended)
@@ -337,12 +337,11 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Pre-release** (`v0.6.0`). The CLI is feature-complete for the core
-> deploy → stream → rollback flow, with the exit-code and `--json` contracts in
-> place and a consumer-driven contract test against the engine API. It is
-> published to npm as `loopscale` (`npm install -g loopscale`). We don't claim it ready for
-> production yet: that bar stays unchecked until backed by sustained real-world
-> usage evidence.
+> **Beta** (`v0.6.0`). The core flow (deploy, stream logs, roll back) is complete.
+> Exit codes and `--json` output are a stable contract, checked by a consumer-driven
+> contract test against the engine API. Install it with `npm install -g loopscale`.
+> Until 1.0, a minor version can carry a breaking change, and each one is listed in
+> the [CHANGELOG](./CHANGELOG.md).
 
 ## Contributing
 
