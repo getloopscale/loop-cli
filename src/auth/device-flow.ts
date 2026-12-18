@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
 import { getDefaultApiUrl, API_REQUEST_TIMEOUT_MS, stripEngineSuffix } from '../config/constants';

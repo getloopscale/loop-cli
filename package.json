@@ -1,6 +1,6 @@
 {
   "name": "loopscale",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "CLI-first deploys for LoopScale: one command from monorepo to running service.",
   "keywords": [
     "cli",
@@ -70,7 +70,7 @@
     "ts-jest": "^29.2.0",
     "typescript": "^5.5.0"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.15.0"
   }
