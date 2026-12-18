@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
 import { executeDeviceCodeFlow, refreshAccessToken, DeviceFlowDeps } from '../../src/auth/device-flow';

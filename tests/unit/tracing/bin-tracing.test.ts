@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 //
 // Runs the installed entry point, bin/loopscale, with tracing on against a local OTLP/HTTP

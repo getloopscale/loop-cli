@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 //
 // The CLI checks a healthcheck with the rule the API applies to `apps[].healthcheck`

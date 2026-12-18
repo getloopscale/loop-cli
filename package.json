@@ -70,7 +70,7 @@
     "ts-jest": "^29.2.0",
     "typescript": "^5.5.0"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.15.0"
   }
