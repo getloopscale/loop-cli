@@ -176,16 +176,25 @@ export class ScaleCommand {
       }
     }
     this.deps.writeTo('');
-    // Plan T2.4: distinguish persisted/applied path from legacy stub.
-    // API now returns status="applied" (200) or "no_change" (200) for the real
-    // persistence path. Legacy "acknowledged" (202) remains for backward compat
-    // until all bootstrap call sites pass a real ScaleApplyFunc.
+    // The API answers with what became of the config: "applied" and
+    // "no_change" reached the running app, "queued" waits a moment for another
+    // change of the environment to finish and needs nothing more from the user,
+    // "saved" waits for the first deploy. "acknowledged" comes from an API that
+    // only stores the config.
     switch (response.status) {
       case 'applied':
         this.deps.writeTo('Scaling configuration applied. Changes are now active.');
         break;
       case 'no_change':
         this.deps.writeTo('No change — configuration matches current state.');
+        break;
+      case 'queued':
+        this.deps.writeTo('Scaling configuration saved. Another change to this environment is in progress;');
+        this.deps.writeTo('the new scale applies as soon as the change in progress finishes. Nothing else to do.');
+        break;
+      case 'saved':
+        this.deps.writeTo(`Scaling configuration saved. Nothing runs in ${environment} yet;`);
+        this.deps.writeTo('the first deploy starts with this scale.');
         break;
       default:
         // Legacy "acknowledged" path.

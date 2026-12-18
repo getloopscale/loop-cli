@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-18
+
+### Fixed
+
+- `loopscale scale` tells a queued scale and a saved one apart. When another change to the environment is in progress, it says the scale applies as soon as that change finishes and nothing else is needed. When nothing runs yet, it says the first deploy starts with the scale. Both used to say to edit `loopscale.yaml` and deploy. (getloopscale/loop-runtime#686)
+
 ## [0.6.0] - 2026-12-13
 
 ### Changed
