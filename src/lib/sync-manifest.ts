@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 //
 // Plan loopstore-sync T0.1 (ADR D1) — the persisted "third state" of sync.

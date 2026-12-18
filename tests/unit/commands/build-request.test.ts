@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 //
 // The body of `POST /api/v1/builds`. The API probes `apps[].healthcheck` and falls back

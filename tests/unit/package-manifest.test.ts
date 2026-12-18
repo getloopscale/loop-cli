@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-LoopScale-Proprietary
+// SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
 import * as fs from 'fs';
@@ -21,5 +21,10 @@ describe('package.json identity', () => {
     expect(pkg.homepage).toBe('https://getloopscale.com');
     expect(pkg.repository.url).toBe('git+https://github.com/getloopscale/loop-cli.git');
     expect(pkg.bugs.url).toBe('https://github.com/getloopscale/loop-cli/issues');
+  });
+
+  // The CLI is what customers install, so it ships under MIT like the SDKs.
+  it('is licensed MIT', () => {
+    expect(pkg.license).toBe('MIT');
   });
 });
