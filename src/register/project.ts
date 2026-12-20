@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { ApiClient } from '../api/client';
-import { ProjectDeleteCommand } from '../commands/project-delete';
+import { DELETION_WAIT_MS, ProjectDeleteCommand, ProjectDeleteResult, ProjectDeletion } from '../commands/project-delete';
 import { ProjectListCommand } from '../commands/project-list';
 import { ProjectInspectCommand } from '../commands/project-inspect';
 import { ProjectCreateCommand } from '../commands/project-create';
@@ -32,12 +32,13 @@ export function registerProjectCommands(deps: CommandDeps): void {
           const path = env
             ? `/api/v1/projects/${encodeURIComponent(projectName)}/environments/${encodeURIComponent(env)}`
             : `/api/v1/projects/${encodeURIComponent(projectName)}`;
-          return apiClient.del<{
-            project: string;
-            deleted_environments: string[];
-            cancelled_builds: number;
-          }>(path);
+          return apiClient.del<ProjectDeleteResult>(path);
         },
+        // The status URL comes from the API (loop-runtime#1011), so the CLI follows it as given.
+        getDeletion: (statusUrl: string) => apiClient.get<ProjectDeletion>(statusUrl),
+        sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+        apiUrl: deps.apiUrl,
         // CHG-2026-04-23-AUDIT-9: shared promptConfirm with non-TTY safety.
         confirm: (message: string) => promptConfirm(message + ' '),
         writeTo,
@@ -47,8 +48,10 @@ export function registerProjectCommands(deps: CommandDeps): void {
 
       const exitCode = await withTimeout(
         deleteCmd.execute(name, { env: cmdOpts.env, yes: cmdOpts.yes, json: globalOpts.json }),
-        API_REQUEST_TIMEOUT_MS + 10_000,
-        'Delete timed out. Check your connection and try again.',
+        // The command bounds its own wait for an accepted deletion; this covers the DELETE,
+        // that wait and the last status read.
+        DELETION_WAIT_MS + 2 * API_REQUEST_TIMEOUT_MS + 10_000,
+        'Delete timed out. The deletion may continue on the server: run the same command again to check it.',
       ).catch((err: Error) => {
         if (globalOpts.json) {
           writeTo(JSON.stringify({ code: 'DELETE_TIMEOUT', error: err.message, exit_code: 3 }));
