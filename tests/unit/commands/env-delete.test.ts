@@ -2,6 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { EnvDeleteCommand, EnvDeleteDeps } from '../../../src/commands/env-delete';
+import type { ProjectDeletion } from '../../../src/commands/project-delete';
 
 describe('EnvDeleteCommand', () => {
   let output: string[];
@@ -10,7 +11,13 @@ describe('EnvDeleteCommand', () => {
   function makeDeps(overrides: Partial<EnvDeleteDeps> = {}): EnvDeleteDeps {
     return {
       getToken: () => 'test-token',
-      deleteEnvironment: async (_name: string, _project: string) => {},
+      deleteEnvironment: async (_name: string, _project: string) => undefined,
+      getDeletion: async () => {
+        throw new Error('no deletion to read');
+      },
+      sleep: async () => {},
+      now: () => 0,
+      apiUrl: 'https://api.example.test',
       writeTo: (msg: string) => output.push(msg),
       writeError: (msg: string) => errors.push(msg),
       ...overrides,
@@ -235,7 +242,13 @@ describe('M2 v1.2 T6.1 expanded — --project flag on env delete', () => {
 
   const makeDeps = (over?: Partial<EnvDeleteDeps>): EnvDeleteDeps => ({
     getToken: () => 'tok',
-    deleteEnvironment: async (_name: string, _project: string) => {},
+    deleteEnvironment: async (_name: string, _project: string) => undefined,
+    getDeletion: async () => {
+      throw new Error('no deletion to read');
+    },
+    sleep: async () => {},
+    now: () => 0,
+    apiUrl: 'https://api.example.test',
     writeTo,
     writeError,
     ...over,
@@ -300,5 +313,74 @@ describe('M2 v1.2 T6.1 expanded — --project flag on env delete', () => {
     const code = await cmd.execute('staging', { yes: true, project: '   ' });
     expect(code).toBe(0);
     expect(capturedProject).toBe('');
+  });
+});
+
+// loop-runtime#1031: the API records an environment delete and answers 202 with the deletion.
+// The command follows its status_url until it is deleted, as `project delete` does.
+describe('EnvDeleteCommand with an accepted deletion', () => {
+  const accepted: ProjectDeletion = {
+    id: 'del-1',
+    project: 'web',
+    environment: 'staging',
+    state: 'deleting',
+    step: 'stop_deploys',
+    attempts: 0,
+    last_error: '',
+    requested_at: '2026-12-20T00:00:00Z',
+    updated_at: '2026-12-20T00:00:00Z',
+    completed_at: null,
+    status_url: '/api/v1/project-deletions/del-1',
+  };
+
+  function deps(reads: ProjectDeletion[], clock = { t: 0 }) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const read: string[] = [];
+    const d: EnvDeleteDeps = {
+      getToken: () => 'test-token',
+      deleteEnvironment: async () => accepted,
+      getDeletion: async (url: string) => {
+        read.push(url);
+        return reads.shift() ?? { ...accepted };
+      },
+      sleep: async (ms: number) => {
+        clock.t += ms;
+      },
+      now: () => clock.t,
+      apiUrl: 'https://api.example.test',
+      writeTo: (m: string) => out.push(m),
+      writeError: (m: string) => err.push(m),
+    };
+    return { d, out, err, read };
+  }
+
+  it('waits until the deletion is deleted, then reports it', async () => {
+    const { d, out, read } = deps([{ ...accepted, step: 'gitops_paths' }, { ...accepted, state: 'deleted' }]);
+
+    const code = await new EnvDeleteCommand(d).execute('staging', { yes: true, project: 'web' });
+
+    expect(code).toBe(0);
+    expect(read).toEqual([accepted.status_url, accepted.status_url]);
+    expect(out.join('\n')).toContain('Environment staging deleted in project web');
+  });
+
+  it('keeps the --json shape and adds the deletion id', async () => {
+    const { d, out } = deps([{ ...accepted, state: 'deleted' }]);
+
+    const code = await new EnvDeleteCommand(d).execute('staging', { yes: true, project: 'web', json: true });
+
+    expect(code).toBe(0);
+    expect(JSON.parse(out[0]!)).toMatchObject({ name: 'staging', project: 'web', status: 'deleted', deletion_id: 'del-1' });
+  });
+
+  it('exits 3 with the status URL when the deletion is still running after the wait', async () => {
+    const { d, err } = deps([]);
+
+    const code = await new EnvDeleteCommand(d).execute('staging', { yes: true, project: 'web' });
+
+    expect(code).toBe(3);
+    expect(err.join('\n')).toContain('https://api.example.test/api/v1/project-deletions/del-1');
+    expect(err.join('\n')).toContain('continues on the server');
   });
 });

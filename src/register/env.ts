@@ -6,6 +6,8 @@ import { EnvListCommand } from '../commands/env-list';
 import { EnvCreateCommand } from '../commands/env-create';
 import { EnvDeleteCommand } from '../commands/env-delete';
 import { EnvInspectCommand } from '../commands/env-inspect';
+import { DELETION_WAIT_MS } from '../commands/deletion-follow';
+import type { ProjectDeletion } from '../commands/project-delete';
 import { API_REQUEST_TIMEOUT_MS } from '../config/constants';
 import { CommandDeps } from './types';
 
@@ -102,8 +104,13 @@ export function registerEnvCommands(deps: CommandDeps): void {
         deleteEnvironment: async (envName: string, project: string) => {
           const url = `/api/v1/environments/${encodeURIComponent(envName)}`;
           const query = project ? `?project=${encodeURIComponent(project)}` : '';
-          await apiClient.del<void>(`${url}${query}`);
+          return apiClient.del<unknown>(`${url}${query}`);
         },
+        // The status URL comes from the API (loop-runtime#1031), so the CLI follows it as given.
+        getDeletion: (statusUrl: string) => apiClient.get<ProjectDeletion>(statusUrl),
+        sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+        apiUrl: deps.apiUrl,
         writeTo,
         writeError,
       });
@@ -115,8 +122,10 @@ export function registerEnvCommands(deps: CommandDeps): void {
           json: globalOpts.json,
           project: cmdOpts.project,
         }),
-        API_REQUEST_TIMEOUT_MS + 10_000,
-        'Environment delete timed out. Check your connection and try again.',
+        // The command bounds its own wait for an accepted deletion; this covers the DELETE,
+        // that wait and the last status read.
+        DELETION_WAIT_MS + 2 * API_REQUEST_TIMEOUT_MS + 10_000,
+        'Environment delete timed out. The deletion may continue on the server: run the same command again to check it.',
       ).catch((err: Error) => {
         if (globalOpts.json) {
           writeTo(JSON.stringify({ code: 'ENV_DELETE_TIMEOUT', error: err.message, exit_code: 3 }));

@@ -4,13 +4,26 @@
 import { ApiError } from '../api/client';
 
 import { formatErrorMessage } from '../output/error-message';
+
+import { DELETION_WAIT_MS, absoluteStatusUrl, followDeletion, isProjectDeletion } from './deletion-follow';
+import type { ProjectDeletion } from './project-delete';
+
 export interface EnvDeleteDeps {
   getToken: () => string | null;
   // M2 v1.2 T6.1 expanded (LIVE catch 2026-06-08): the closure carries
   // `project` so DELETE /api/v1/environments/{name}?project=<slug>
   // filters by the (name, project) tuple. Empty project preserves the
   // legacy production-only lookup (ADR D2 backward compat).
-  deleteEnvironment: (name: string, project: string) => Promise<void>;
+  //
+  // Resolves to the 202 deletion of loop-runtime#1031, or to the 200 answer of an older API
+  // that deleted in the request, which the command does not read.
+  deleteEnvironment: (name: string, project: string) => Promise<unknown>;
+  /** Reads a deletion from the status_url the API returned. */
+  getDeletion: (statusUrl: string) => Promise<ProjectDeletion>;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  /** Base URL of the API, used to print an absolute status URL. */
+  apiUrl: string;
   writeTo: (msg: string) => void;
   writeError: (msg: string) => void;
 }
@@ -104,10 +117,32 @@ export class EnvDeleteCommand {
     // to empty (defensive — same convention as env-create).
     const project = (opts.project ?? '').trim();
     try {
-      await this.deps.deleteEnvironment(name, project);
+      const result = await this.deps.deleteEnvironment(name, project);
+      let deletion: ProjectDeletion | undefined;
+      if (isProjectDeletion(result)) {
+        // The API answered 202: follow the deletion until the environment is gone.
+        if (!opts.json) this.deps.writeError(`Deleting environment ${name}...`);
+        const outcome = await followDeletion(
+          {
+            getDeletion: this.deps.getDeletion,
+            sleep: this.deps.sleep,
+            now: this.deps.now,
+            onRetry: (d) =>
+              this.deps.writeError(`Step "${d.step}" failed (attempt ${d.attempts}): ${d.last_error}. The server is retrying it.`),
+          },
+          result,
+        );
+        if (outcome.kind !== 'deleted') {
+          return this.reportPending(opts, name, project, outcome.deletion, outcome.kind === 'status_unavailable' ? outcome.error : undefined);
+        }
+        deletion = outcome.deletion;
+      }
 
       if (opts.json) {
         const payload: Record<string, unknown> = { name, status: 'deleted' };
+        if (deletion) {
+          payload.deletion_id = deletion.id;
+        }
         if (project) {
           payload.project = project;
         }
@@ -120,6 +155,35 @@ export class EnvDeleteCommand {
     } catch (err) {
       return this.handleError(opts, err, name);
     }
+  }
+
+  /**
+   * The deletion was accepted and is still running when the CLI stops waiting (exit 3). The
+   * server keeps going, and running the command again answers the same deletion.
+   */
+  private reportPending(opts: EnvDeleteOptions, name: string, project: string, deletion: ProjectDeletion, readError?: unknown): number {
+    const statusUrl = absoluteStatusUrl(deletion, this.deps.apiUrl);
+    const projectFlag = project ? ` --project ${project}` : '';
+    const why = readError === undefined
+      ? `is still being deleted after ${DELETION_WAIT_MS / 60_000} minutes`
+      : `is being deleted, and its progress could not be read: ${readError instanceof Error ? readError.message : String(readError)}`;
+    const message =
+      `Environment ${name} ${why}. The deletion continues on the server. ` +
+      `Check it at ${statusUrl}, or run "loopscale env delete ${name}${projectFlag} --yes" again to keep waiting.`;
+    if (opts.json) {
+      this.deps.writeTo(JSON.stringify({
+        error: message,
+        exit_code: 3,
+        code: readError === undefined ? 'DELETE_PENDING' : 'DELETE_STATUS_UNAVAILABLE',
+        deletion_id: deletion.id,
+        state: deletion.state,
+        last_error: deletion.last_error,
+        status_url: statusUrl,
+      }));
+    } else {
+      this.deps.writeError(message);
+    }
+    return 3;
   }
 
   private exitWithError(opts: EnvDeleteOptions, message: string, exitCode: number, code?: string): number {

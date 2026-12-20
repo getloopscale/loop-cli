@@ -4,11 +4,10 @@
 import { ApiError } from '../api/client';
 import { classifyNetworkError } from '../output/error-message';
 
-/** How often the CLI asks for the progress of an accepted deletion. */
-export const DELETION_POLL_INTERVAL_MS = 2000;
+import { DELETION_WAIT_MS, absoluteStatusUrl, followDeletion, isProjectDeletion } from './deletion-follow';
 
-/** How long the CLI waits for an accepted deletion before it leaves it to the server. */
-export const DELETION_WAIT_MS = 10 * 60 * 1000;
+// Kept here for callers that import them from this module.
+export { DELETION_POLL_INTERVAL_MS, DELETION_WAIT_MS } from './deletion-follow';
 
 export interface ProjectDeleteDeps {
   getToken: () => string | null;
@@ -63,7 +62,7 @@ export interface ProjectDeletion {
 export type ProjectDeleteResult = ProjectDeleteResponse | ProjectDeletion | undefined;
 
 function isDeletion(result: ProjectDeleteResult): result is ProjectDeletion {
-  return result !== undefined && typeof (result as ProjectDeletion).status_url === 'string';
+  return isProjectDeletion(result);
 }
 
 export class ProjectDeleteCommand {
@@ -162,34 +161,24 @@ export class ProjectDeleteCommand {
    */
   private async waitForDeletion(name: string, accepted: ProjectDeletion, opts: ProjectDeleteOptions): Promise<number> {
     const target = this.target(name, opts.env);
-    const deadline = this.deps.now() + DELETION_WAIT_MS;
-    let deletion = accepted;
-    let shownError = '';
-
     if (!opts.json) {
       this.deps.writeError(`Deleting ${target}...`);
     }
-
-    while (deletion.state !== 'deleted') {
-      if (deletion.last_error && deletion.last_error !== shownError) {
-        shownError = deletion.last_error;
-        this.deps.writeError(
-          `Step "${deletion.step}" failed (attempt ${deletion.attempts}): ${deletion.last_error}. The server is retrying it.`,
-        );
-      }
-      if (this.deps.now() >= deadline) {
-        return this.reportStillDeleting(name, deletion, opts);
-      }
-      await this.deps.sleep(DELETION_POLL_INTERVAL_MS);
-      try {
-        deletion = await this.deps.getDeletion(deletion.status_url);
-      } catch (err: unknown) {
-        return this.reportStatusUnavailable(name, deletion, err, opts);
-      }
-    }
+    const outcome = await followDeletion(
+      {
+        getDeletion: this.deps.getDeletion,
+        sleep: this.deps.sleep,
+        now: this.deps.now,
+        onRetry: (d) =>
+          this.deps.writeError(`Step "${d.step}" failed (attempt ${d.attempts}): ${d.last_error}. The server is retrying it.`),
+      },
+      accepted,
+    );
+    if (outcome.kind === 'still_deleting') return this.reportStillDeleting(name, outcome.deletion, opts);
+    if (outcome.kind === 'status_unavailable') return this.reportStatusUnavailable(name, outcome.deletion, outcome.error, opts);
 
     if (opts.json) {
-      this.deps.writeTo(JSON.stringify({ ...deletion, status: 'deleted' }));
+      this.deps.writeTo(JSON.stringify({ ...outcome.deletion, status: 'deleted' }));
     } else {
       this.deps.writeTo(`Deleted ${target}.`);
     }
@@ -242,11 +231,7 @@ export class ProjectDeleteCommand {
   }
 
   private absoluteStatusUrl(deletion: ProjectDeletion): string {
-    try {
-      return new URL(deletion.status_url, this.deps.apiUrl).toString();
-    } catch {
-      return deletion.status_url;
-    }
+    return absoluteStatusUrl(deletion, this.deps.apiUrl);
   }
 
   private target(name: string, env?: string): string {
