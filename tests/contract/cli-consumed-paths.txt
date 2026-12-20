@@ -18,6 +18,7 @@
 /api/v1/domains/{}/verify
 /api/v1/environments
 /api/v1/environments/{}
+/api/v1/project-deletions/{}
 /api/v1/projects
 /api/v1/projects/{}
 /api/v1/projects/{}/builds
