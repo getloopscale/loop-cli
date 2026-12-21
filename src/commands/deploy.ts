@@ -32,7 +32,7 @@ import {
   handleError,
 } from './deploy-helpers';
 import { maybeRenderAutoTail } from './deploy-auto-tail';
-import { EXIT_CODES, buildStateToExitCode } from '../lib/exit-codes';
+import { EXIT_CODES } from '../lib/exit-codes';
 
 // Re-export types so existing consumers (tests, index.ts) keep working
 export type { DeployDeps, DeployOptions } from './deploy-types';
@@ -47,6 +47,12 @@ interface PrerequisiteResult {
   selectedApps: string[];
   appUnits: ReturnType<typeof normalizeApps>;
 }
+
+/** How often the build is read after the deploy stream ended early. */
+const DEPLOY_STATUS_POLL_MS = 3000;
+
+/** The deploy_status values that end a deploy without it going live. */
+const DEPLOY_FINAL_FAILURES = new Set(['failed', 'superseded', 'rolled_back', 'rollback_failed', 'cancelled', 'archived']);
 
 export class DeployCommand {
   private readonly deps: import('./deploy-types').DeployDeps;
@@ -541,26 +547,14 @@ export class DeployCommand {
         }, DEPLOY_TIMEOUT_MS);
       };
 
-      const finish = async (exitCode: number, reportedByServer = false): Promise<void> => {
+      const finish = async (exitCode: number): Promise<void> => {
         if (resolved) return;
         resolved = true;
         clearTimeout(activityTimeout);
 
-        // BLOCKER-1: On stream-related failures, verify actual build state.
-        // Plan T1.2 D3 — use EXIT_CODES + state-mapper instead of literals.
-        // A failure the server reported is final: the build may well have
-        // succeeded, and its state says nothing about the deploy that failed.
-        if (exitCode === EXIT_CODES.DEPLOY_FAILED && !reportedByServer && this.deps.getBuildStatus) {
-          try {
-            const buildStatus = await this.deps.getBuildStatus(buildResult.build_id);
-            exitCode = buildStateToExitCode(buildStatus.status);
-            if (exitCode === EXIT_CODES.BUILD_FAILED && !opts.json) {
-              this.deps.writeError(`Build failed: ${buildStatus.error_message ?? 'unknown error'}`);
-            }
-          } catch {
-            // Can't reach API either — keep original exit code
-          }
-        }
+        // The exit code is decided where the outcome is printed, so the code and
+        // the --json document always agree. A stream that ends early is followed
+        // by followDeployAfterStreamLoss, which reads the deploy's own status.
 
         if (sseConnection) {
           sseConnection.close();
@@ -592,7 +586,7 @@ export class DeployCommand {
         // timeout is reset above so the auto-tail's 5s window doesn't
         // trigger a false timeout.
         handling = handling
-          .then(() => (resolved ? true : this.handleSSEEvent(event, opts, buildResult, selectedApps, deployStartTime, renderer, finish)))
+          .then(() => (resolved ? true : this.handleSSEEvent(event, opts, buildResult, selectedApps, deployStartTime, renderer, finish, () => resolved)))
           .then((handled) => {
             if (!handled) {
               // Render intermediate progress events via DeployRenderer
@@ -642,7 +636,8 @@ export class DeployCommand {
     selectedApps: string[],
     deployStartTime: number,
     renderer: DeployRenderer,
-    finish: (exitCode: number, reportedByServer?: boolean) => void,
+    finish: (exitCode: number) => void,
+    isResolved: () => boolean = () => false,
   ): Promise<boolean> {
     if (event.type === 'deploy.completed') {
       const payload = event.data as DeployCompletedPayload;
@@ -742,7 +737,7 @@ export class DeployCommand {
       } else {
         this.deps.writeError(userMessage);
       }
-      finish(3, true);
+      finish(3);
       return true;
     }
 
@@ -775,7 +770,7 @@ export class DeployCommand {
       } else {
         this.deps.writeError(userMessage);
       }
-      finish(3, true);
+      finish(3);
       return true;
     }
 
@@ -831,47 +826,96 @@ export class DeployCommand {
         this.deps.writeError(userMessage);
         this.deps.writeError(`Run: loopscale logs --build ${buildResult.build_id}`);
       }
-      finish(3, true);
-      return true;
-    }
-
-    if (event.type === 'stream.error') {
-      const data = event.data as Record<string, unknown>;
-      const reason = String(data.error ?? 'Stream connection failed');
-      if (opts.json) {
-        this.deps.writeTo(JSON.stringify({
-          code: 'STREAM_ERROR',
-          error: `Deploy stream error: ${reason}`,
-          exit_code: 3,
-          build_id: buildResult.build_id,
-        }));
-      } else {
-        this.deps.writeError(`Deploy stream error: ${reason}`);
-      }
       finish(3);
       return true;
     }
 
-    if (event.type === 'stream.closed') {
-      // CHG-2026-04-23-AUDIT-32: point the operator at the canonical
-      // source of truth for build state instead of making a claim
-      // about unknown state ("may still be running"). The CLI already
-      // knows build_id — surface it in the actionable hint.
-      const actionable = `Deploy stream closed before completion. Check \`loopscale build inspect ${buildResult.build_id}\` for current state.`;
-      if (opts.json) {
-        this.deps.writeTo(JSON.stringify({
-          code: 'STREAM_CLOSED',
-          error: actionable,
-          exit_code: 3,
-          build_id: buildResult.build_id,
-        }));
-      } else {
-        this.deps.writeError(actionable);
-      }
-      finish(3);
+    // The stream ended before the deploy reported its outcome: the API's
+    // stream.timeout, a stream error or a closed connection. None of them says
+    // how the deploy did, so the build's deploy_status decides.
+    if (event.type === 'stream.error' || event.type === 'stream.closed' || event.type === 'stream.timeout') {
+      const data = (event.data ?? {}) as Record<string, unknown>;
+      const lost = event.type === 'stream.error'
+        ? { code: 'STREAM_ERROR', reason: `Deploy stream error: ${String(data.error ?? 'Stream connection failed')}` }
+        : event.type === 'stream.timeout'
+          ? { code: 'STREAM_TIMEOUT', reason: 'Deploy stream ended: the server sent no deploy event in time' }
+          : { code: 'STREAM_CLOSED', reason: 'Deploy stream closed before completion' };
+      const exitCode = await this.followDeployAfterStreamLoss(lost, opts, buildResult, isResolved);
+      finish(exitCode);
       return true;
     }
 
     return false;
   }
+
+  /**
+   * Reads the build every DEPLOY_STATUS_POLL_MS after the stream ended early,
+   * until its deploy_status is final or DEPLOY_TIMEOUT_MS passed, and prints
+   * one outcome whose status and exit_code match the exit code it returns.
+   */
+  private async followDeployAfterStreamLoss(
+    lost: { code: string; reason: string },
+    opts: import('./deploy-types').DeployOptions,
+    buildResult: import('./deploy-types').SubmitBuildResult,
+    isResolved: () => boolean,
+  ): Promise<number> {
+    const buildId = buildResult.build_id;
+    const inspect = `Check \`loopscale build inspect ${buildId}\` for current state.`;
+    const report = (exitCode: number, status: string, error: string | null, extra: Record<string, unknown> = {}): number => {
+      if (isResolved()) return exitCode;
+      if (opts.json) {
+        const doc: Record<string, unknown> = error === null
+          ? { status, build_id: buildId, ...extra }
+          : { code: extra.code ?? lost.code, error, exit_code: exitCode, status, build_id: buildId, ...extra };
+        this.deps.writeTo(JSON.stringify(doc));
+      } else if (error === null) {
+        this.deps.writeTo(`Deployed. The live stream ended early; the deploy of build ${buildId} reports success.`);
+      } else {
+        this.deps.writeError(error);
+      }
+      return exitCode;
+    };
+
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const now = this.deps.now ?? Date.now;
+    const getBuildStatus = this.deps.getBuildStatus;
+    if (!getBuildStatus) {
+      return report(EXIT_CODES.DEPLOY_FAILED, 'unknown', `${lost.reason}. ${inspect}`);
+    }
+    if (!opts.json) {
+      this.deps.writeError(`${lost.reason}. Waiting for the deploy of build ${buildId}...`);
+    }
+    const deadline = now() + DEPLOY_TIMEOUT_MS;
+    let last: import('./deploy-types').BuildStatus | undefined;
+    for (;;) {
+      if (isResolved()) return EXIT_CODES.DEPLOY_FAILED;
+      try {
+        last = await getBuildStatus(buildId);
+      } catch {
+        // A read that fails is retried until the deadline.
+      }
+      if (last) {
+        if (last.status === 'FAILED' || last.status === 'CANCELLED') {
+          return report(EXIT_CODES.BUILD_FAILED, 'failed', `Build failed: ${last.error_message ?? 'unknown error'}. Run: loopscale logs --build ${buildId}`,
+            { code: 'BUILD_FAILED' });
+        }
+        const deployStatus = last.deploy_status ?? '';
+        if (deployStatus === 'succeeded') {
+          return report(EXIT_CODES.SUCCESS, 'success', null, { deploy_status: deployStatus });
+        }
+        if (DEPLOY_FINAL_FAILURES.has(deployStatus)) {
+          const why = last.deploy_error ? `: ${last.deploy_error}` : ` (${deployStatus})`;
+          return report(EXIT_CODES.DEPLOY_FAILED, 'failed', `Deploy failed${why}. ${inspect}`,
+            { code: 'DEPLOY_FAILED', deploy_status: deployStatus });
+        }
+      }
+      if (now() >= deadline) {
+        const state = last?.deploy_status ? `the deploy is ${last.deploy_status}` : 'the deploy has not reported an outcome';
+        return report(EXIT_CODES.DEPLOY_FAILED, 'unknown', `${lost.reason}, and ${state} after ${Math.round(DEPLOY_TIMEOUT_MS / 60000)} minutes. ${inspect}`,
+          last?.deploy_status ? { deploy_status: last.deploy_status } : {});
+      }
+      await sleep(DEPLOY_STATUS_POLL_MS);
+    }
+  }
+
 }

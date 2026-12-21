@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `loopscale env delete` waits for the deletion to finish when the API accepts it in the background (getloopscale/loop-runtime#1031), as `project delete` does: it checks the deletion every two seconds for up to 10 minutes and shows a step the server is retrying. `--json` keeps `name`, `project` and `status` and adds `deletion_id`. A deletion still running when the wait ends exits with code 3 and prints its status URL; running the same command again resumes the wait. An API that still deletes in the request works as before.
 - `loopscale project delete` waits for the deletion to finish on APIs that delete in the background. The API accepts the request, and the CLI checks its progress every 2 seconds until the project or environment is gone. While a step keeps failing it prints the server's error and says the server is retrying it. After 10 minutes it stops waiting, exits 3 with code `DELETE_PENDING`, and prints the status URL and the command to run again; the deletion goes on without the CLI. A project that no longer exists now exits 0 with status `already_deleted` instead of failing. Older APIs that delete synchronously work as before. The `--json` result of a background deletion carries the deletion record (`id`, `state`, `step`, `attempts`, `last_error`) in place of `deleted_environments` and `cancelled_builds`. (getloopscale/loop-runtime#1011)
 
+### Fixed
+
+- `loopscale deploy` no longer exits 0 when the deploy stream ends before the deploy reports its outcome (#121). It follows the build's `deploy_status` until it is final and prints one result whose `status` and `exit_code` match the exit code: 0 once the deploy succeeded, 3 when it failed or is still running after the wait, 2 when the build failed. The API's `stream.timeout` event now ends the stream the same way, instead of waiting 30 minutes. Before, a successful build after a dropped stream exited 0 while `--json` printed `exit_code` 3 with no `status`.
+
 ## [0.6.2] - 2026-12-18
 
 ### Changed

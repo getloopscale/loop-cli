@@ -77,6 +77,14 @@ export interface DeployCompletedPayload {
 export interface BuildStatus {
   status: string;
   error_message?: string;
+  /**
+   * How the deploy of the build did, as GET /api/v1/builds/{id} reports it:
+   * in_progress, succeeded, failed, superseded, rolling_back, rolled_back,
+   * rollback_failed, cancelled or archived. Absent before the build has a release.
+   */
+  deploy_status?: string;
+  /** Why the deploy failed, when deploy_status is failed and a reason was recorded. */
+  deploy_error?: string;
 }
 
 export interface DeployDeps {
@@ -107,6 +115,10 @@ export interface DeployDeps {
   generateIdempotencyKey: (commitSha: string, project: string, environment: string, apps: string[]) => string;
   /** Check build state as fallback when SSE stream breaks. */
   getBuildStatus?: (buildId: string) => Promise<BuildStatus>;
+  /** Waits between two reads of the build after the stream ended early. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The clock the wait after an early stream end is measured with. */
+  now?: () => number;
   /**
    * Beta Logs Gate Criterion 4 (UX) — best-effort auto-tail of the
    * last ~20 log lines when a deploy fails. The CLI invokes this in
