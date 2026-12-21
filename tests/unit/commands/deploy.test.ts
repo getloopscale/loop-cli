@@ -73,7 +73,7 @@ describe('DeployCommand', () => {
       expect(deps.getToken).toHaveBeenCalled();
       expect(deps.findLoopScaleYaml).toHaveBeenCalled();
       expect(deps.selectSourceFiles).toHaveBeenCalledWith('/project');
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.uploadSource).toHaveBeenCalled();
       expect(deps.submitBuild).toHaveBeenCalled();
@@ -1247,6 +1247,19 @@ describe('DeployCommand', () => {
       expect(output(deps)).toContain('Taken from git commit abc1234abc12, with local changes.');
       expect(output(deps)).not.toContain('Only committed code');
       expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', '/project/.loopscale/services.json', MODIFIED);
+    });
+
+    // The selection follows the repository's ignore files, not the user's own git
+    // configuration: the command names the rules that decide, and the provenance it
+    // reports is computed over that same selection.
+    it('names the rules that decide what is uploaded', async () => {
+      const deps = createMockDeps();
+      await new DeployCommand(deps).execute({});
+
+      expect(output(deps)).toContain(
+        'Files are left out by .gitignore and .loopscaleignore files from the repository root down, .git/info/exclude and the defaults (node_modules, .git, .env and build output); your global git excludes (core.excludesFile) are not read.',
+      );
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
     });
 
     it('shows the reference the platform answered as the source', async () => {

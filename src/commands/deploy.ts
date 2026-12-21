@@ -367,7 +367,7 @@ export class DeployCommand {
     let provenance: SourceProvenance;
     try {
       files = this.deps.selectSourceFiles(root);
-      provenance = this.deps.getSourceProvenance(root);
+      provenance = this.deps.getSourceProvenance(root, files);
     } catch (err) {
       return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
     }
@@ -378,6 +378,7 @@ export class DeployCommand {
     // 9a. Say what is uploaded: the files on disk, not a commit.
     if (!opts.json) {
       this.deps.writeTo(`Deploying ${files.length} files from ${root}, as they are on disk: local changes and untracked files are included, ignored files are not.`);
+      this.deps.writeTo('Files are left out by .gitignore and .loopscaleignore files from the repository root down, .git/info/exclude and the defaults (node_modules, .git, .env and build output); your global git excludes (core.excludesFile) are not read.');
       if (provenance.commit !== null) {
         const state = provenance.treeModified ? ', with local changes' : '';
         this.deps.writeTo(`Taken from git commit ${provenance.commit.substring(0, 12)}${state}.`);

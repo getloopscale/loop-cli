@@ -36,6 +36,19 @@ function archiveEntries(archive: string): Map<string, string> {
   }
 }
 
+function provenanceOf(root: string): ReturnType<typeof getSourceProvenance> {
+  return getSourceProvenance(root, selectSourceFiles(root));
+}
+
+async function packed(root: string, files: string[]): Promise<string[]> {
+  const archive = await createSourceArchive(root, files);
+  try {
+    return [...archiveEntries(archive).keys()].sort();
+  } finally {
+    fs.unlinkSync(archive);
+  }
+}
+
 describe('the source a deploy uploads', () => {
   let repo: string;
   let root: string;
@@ -100,15 +113,15 @@ describe('the source a deploy uploads', () => {
 
   it('names the commit it was taken from and whether the tree differs from it', () => {
     const head = git(repo, 'rev-parse', 'HEAD');
-    expect(getSourceProvenance(root)).toEqual({ commit: head, treeModified: false });
+    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: false });
 
     fs.writeFileSync(path.join(root, 'untracked.js'), 'never committed');
-    expect(getSourceProvenance(root)).toEqual({ commit: head, treeModified: true });
+    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: true });
 
     // A change outside the project does not modify the project's tree.
     fs.rmSync(path.join(root, 'untracked.js'));
     fs.writeFileSync(path.join(repo, 'README.md'), 'changed outside');
-    expect(getSourceProvenance(root)).toEqual({ commit: head, treeModified: false });
+    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: false });
   });
 
   // An ignore file applies to the directory it sits in and below, with its
@@ -133,7 +146,7 @@ describe('the source a deploy uploads', () => {
       fs.unlinkSync(archive);
     }
     // What git ignores is neither uploaded nor a local change.
-    expect(getSourceProvenance(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
+    expect(provenanceOf(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
   });
 
   it('honours the ignore files inside the project, each relative to its own directory', async () => {
@@ -187,7 +200,7 @@ describe('the source a deploy uploads', () => {
   it('has no commit outside a git repository', () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-plain-'));
     try {
-      expect(getSourceProvenance(plain)).toEqual({ commit: null, treeModified: false });
+      expect(provenanceOf(plain)).toEqual({ commit: null, treeModified: false });
     } finally {
       fs.rmSync(plain, { recursive: true, force: true });
     }
@@ -248,6 +261,152 @@ describe('selectSourceFiles and sensitiveFilesIn', () => {
       expect(archiveEntries(archive).size).toBe(0);
     } finally {
       fs.unlinkSync(archive);
+    }
+  });
+});
+
+// The selection is the one git makes from the repository's own rules, and the
+// provenance describes that selection, not whatever git status reports.
+describe('the selection and its provenance follow the repository', () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-selection-'));
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 'test@test.com');
+    git(repo, 'config', 'user.name', 'Test');
+    git(repo, 'config', 'core.ignorecase', 'false');
+    fs.writeFileSync(path.join(repo, 'loopscale.yaml'), 'project: shop\napps: {}\n');
+    fs.writeFileSync(path.join(repo, 'server.js'), 'committed');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'initial');
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  function commit(dir: string, message: string): void {
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', message);
+  }
+
+  it('reads info/exclude when the project is the repository root, and in a subproject', async () => {
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'local-only.txt\n');
+    fs.writeFileSync(path.join(repo, 'local-only.txt'), 'mine');
+    const sub = path.join(repo, 'services', 'shop');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'loopscale.yaml'), 'project: shop\napps: {}\n');
+    commit(repo, 'subproject');
+    fs.writeFileSync(path.join(sub, 'local-only.txt'), 'mine too');
+
+    expect(selectSourceFiles(repo)).not.toContain('local-only.txt');
+    expect(await packed(repo, selectSourceFiles(repo))).not.toContain('local-only.txt');
+    expect(provenanceOf(repo).treeModified).toBe(false);
+    expect(selectSourceFiles(sub)).toEqual(['loopscale.yaml']);
+    expect(provenanceOf(sub).treeModified).toBe(false);
+  });
+
+  it('never uploads a .git entry, file or directory, at any level', async () => {
+    const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-submodule-'));
+    try {
+      git(lib, 'init', '-q');
+      git(lib, 'config', 'user.email', 'test@test.com');
+      git(lib, 'config', 'user.name', 'Test');
+      fs.writeFileSync(path.join(lib, 'lib.js'), 'library');
+      commit(lib, 'lib');
+      git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'vendor/lib');
+      fs.writeFileSync(path.join(repo, '.loopscaleignore'), '!.git\n!.git/\n');
+      commit(repo, 'submodule');
+      const worktree = path.join(repo, '..', path.basename(repo) + '-wt');
+      git(repo, 'worktree', 'add', '-q', worktree);
+      try {
+        for (const root of [repo, worktree]) {
+          const files = selectSourceFiles(root);
+          expect(files.filter((f) => f === '.git' || f.startsWith('.git/') || f.endsWith('/.git') || f.includes('/.git/'))).toEqual([]);
+          if (root === repo) expect(files).toContain('vendor/lib/lib.js');
+          expect((await packed(root, files)).filter((f) => f.split('/').includes('.git'))).toEqual([]);
+        }
+      } finally {
+        git(repo, 'worktree', 'remove', '--force', worktree);
+      }
+    } finally {
+      fs.rmSync(lib, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the tree modified when a file it uploads is not in the commit, even one the user ignores globally', () => {
+    const globalExcludes = path.join(repo, '..', path.basename(repo) + '-excludes');
+    fs.writeFileSync(globalExcludes, 'notes.txt\n');
+    try {
+      git(repo, 'config', 'core.excludesFile', globalExcludes);
+      fs.writeFileSync(path.join(repo, 'notes.txt'), 'uploaded, never committed');
+      expect(selectSourceFiles(repo)).toContain('notes.txt');
+      expect(provenanceOf(repo).treeModified).toBe(true);
+    } finally {
+      fs.rmSync(globalExcludes, { force: true });
+    }
+  });
+
+  it('keeps the tree clean when what differs is left out of the upload', () => {
+    fs.writeFileSync(path.join(repo, '.loopscaleignore'), 'scratch/\n');
+    commit(repo, 'ignore scratch');
+    fs.mkdirSync(path.join(repo, 'scratch'));
+    fs.writeFileSync(path.join(repo, 'scratch', 'draft.js'), 'not uploaded');
+    expect(provenanceOf(repo).treeModified).toBe(false);
+  });
+
+  it('marks the tree modified when a committed file it would upload is gone', () => {
+    fs.rmSync(path.join(repo, 'server.js'));
+    expect(provenanceOf(repo).treeModified).toBe(true);
+  });
+
+  it('matches patterns with the case sensitivity of the repository', () => {
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'Config/\n');
+    const nested = path.join(repo, 'src');
+    fs.mkdirSync(nested);
+    fs.writeFileSync(path.join(nested, '.gitignore'), 'Fixtures.json\n');
+    fs.writeFileSync(path.join(nested, 'fixtures.json'), 'needed');
+    fs.writeFileSync(path.join(nested, 'Fixtures.json'), 'excluded');
+    for (const dir of ['config', 'Config']) {
+      fs.mkdirSync(path.join(repo, dir));
+      fs.writeFileSync(path.join(repo, dir, 'app.json'), dir);
+    }
+    const sub = path.join(repo, 'svc');
+    fs.mkdirSync(sub);
+    fs.writeFileSync(path.join(sub, 'loopscale.yaml'), 'project: svc\n');
+    fs.mkdirSync(path.join(sub, 'config'));
+    fs.writeFileSync(path.join(sub, 'config', 'app.json'), 'svc');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'Config/\nsvc/Config/\n');
+
+    expect(selectSourceFiles(repo)).toEqual(expect.arrayContaining(['config/app.json', 'src/fixtures.json']));
+    expect(selectSourceFiles(repo)).not.toContain('Config/app.json');
+    expect(selectSourceFiles(repo)).not.toContain('src/Fixtures.json');
+    expect(selectSourceFiles(sub)).toContain('config/app.json');
+
+    git(repo, 'config', 'core.ignorecase', 'true');
+    expect(selectSourceFiles(repo)).not.toContain('config/app.json');
+    expect(selectSourceFiles(repo)).not.toContain('src/fixtures.json');
+    expect(selectSourceFiles(sub)).not.toContain('config/app.json');
+  });
+});
+
+describe('the archive of a selection', () => {
+  it('has the same bytes whatever the modification times of its files', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-mtime-'));
+    try {
+      fs.writeFileSync(path.join(root, 'a.js'), 'same');
+      const first = await createSourceArchive(root, ['a.js']);
+      fs.utimesSync(path.join(root, 'a.js'), new Date(2001, 1, 1), new Date(2001, 1, 1));
+      const second = await createSourceArchive(root, ['a.js']);
+      try {
+        expect(fs.readFileSync(second).equals(fs.readFileSync(first))).toBe(true);
+      } finally {
+        fs.unlinkSync(first);
+        fs.unlinkSync(second);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });
