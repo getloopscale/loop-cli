@@ -111,6 +111,79 @@ describe('the source a deploy uploads', () => {
     expect(getSourceProvenance(root)).toEqual({ commit: head, treeModified: false });
   });
 
+  // An ignore file applies to the directory it sits in and below, with its
+  // patterns relative to that directory, as git reads it: the ones between the
+  // repository root and the project, and the ones inside the project.
+  it('honours the ignore files above the project, each relative to its own directory', async () => {
+    fs.writeFileSync(path.join(repo, '.gitignore'), '*.secret\nservices/shop/local-only.txt\n/server.js\n');
+    fs.writeFileSync(path.join(repo, 'services', '.gitignore'), '/shop/cache/\n');
+    fs.writeFileSync(path.join(root, 'app.secret'), 'token');
+    fs.writeFileSync(path.join(root, 'local-only.txt'), 'mine');
+    fs.mkdirSync(path.join(root, 'cache'));
+    fs.writeFileSync(path.join(root, 'cache', 'x.js'), 'cached');
+    git(repo, 'add', '.gitignore', 'services/.gitignore');
+    git(repo, 'commit', '-q', '-m', 'ignores');
+
+    const files = selectSourceFiles(root);
+    expect(files).toEqual(['.gitignore', 'loopscale.yaml', 'server.js', 'src/kept.js']);
+    const archive = await createSourceArchive(root, files);
+    try {
+      expect([...archiveEntries(archive).keys()].sort()).toEqual(files);
+    } finally {
+      fs.unlinkSync(archive);
+    }
+    // What git ignores is neither uploaded nor a local change.
+    expect(getSourceProvenance(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
+  });
+
+  it('honours the ignore files inside the project, each relative to its own directory', async () => {
+    fs.writeFileSync(path.join(root, '.gitignore'), 'ignored.txt\n*.gen.js\n');
+    fs.writeFileSync(path.join(root, 'src', '.gitignore'), '/local.js\n*.tmp\n!keep.gen.js\n');
+    fs.writeFileSync(path.join(root, 'src', '.loopscaleignore'), 'fixtures/\n');
+    fs.writeFileSync(path.join(root, 'src', 'local.js'), 'excluded');
+    fs.writeFileSync(path.join(root, 'local.js'), 'kept');
+    fs.mkdirSync(path.join(root, 'src', 'deep', 'fixtures'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', 'deep', 'x.tmp'), 'excluded');
+    fs.writeFileSync(path.join(root, 'src', 'deep', 'fixtures', 'big.json'), 'excluded');
+    fs.writeFileSync(path.join(root, 'x.tmp'), 'kept');
+    fs.writeFileSync(path.join(root, 'other.gen.js'), 'excluded');
+    fs.writeFileSync(path.join(root, 'src', 'keep.gen.js'), 'kept again');
+
+    const files = selectSourceFiles(root);
+    expect(files).toEqual([
+      '.gitignore', 'local.js', 'loopscale.yaml', 'server.js',
+      'src/.gitignore', 'src/.loopscaleignore', 'src/keep.gen.js', 'src/kept.js', 'x.tmp',
+    ]);
+    const archive = await createSourceArchive(root, files);
+    try {
+      const entries = archiveEntries(archive);
+      expect([...entries.keys()].sort()).toEqual(files);
+      expect(entries.get('src/keep.gen.js')).toBe('kept again');
+    } finally {
+      fs.unlinkSync(archive);
+    }
+  });
+
+  // tar reads a name that starts with @ as another archive to append; npm scopes
+  // start with one.
+  it('packs files whose path starts with @ as files', async () => {
+    fs.mkdirSync(path.join(root, '@scope', 'pkg'), { recursive: true });
+    fs.writeFileSync(path.join(root, '@scope', 'pkg', 'index.js'), 'scoped');
+    fs.writeFileSync(path.join(root, '@notes'), 'a file');
+
+    const files = selectSourceFiles(root);
+    expect(files).toEqual(expect.arrayContaining(['@notes', '@scope/pkg/index.js']));
+    const archive = await createSourceArchive(root, files);
+    try {
+      const entries = archiveEntries(archive);
+      expect([...entries.keys()].sort()).toEqual(files);
+      expect(entries.get('@scope/pkg/index.js')).toBe('scoped');
+      expect(entries.get('@notes')).toBe('a file');
+    } finally {
+      fs.unlinkSync(archive);
+    }
+  });
+
   it('has no commit outside a git repository', () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-plain-'));
     try {

@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as tar from 'tar';
-import ignore from 'ignore';
+import ignore, { type Ignore } from 'ignore';
 import { findLoopScaleYaml, type LoopScaleYamlResult } from './loopscale-yaml';
 
 /**
@@ -37,31 +37,104 @@ export interface SourceProvenance {
   treeModified: boolean;
 }
 
-function ignoreRules(root: string): ReturnType<typeof ignore> {
-  const ig = ignore().add(DEFAULT_IGNORE_PATTERNS);
-  for (const name of ['.gitignore', '.loopscaleignore']) {
-    const file = path.join(root, name);
-    if (fs.existsSync(file)) {
-      ig.add(fs.readFileSync(file, 'utf-8'));
-    }
+/** The ignore files read in each directory, in the order git gives them precedence. */
+const IGNORE_FILES = ['.gitignore', '.loopscaleignore'];
+
+/**
+ * The rules of one directory's ignore files. `pathOf` turns a path relative to
+ * the deploy root into one relative to that directory, or null when the path is
+ * not under it, since a pattern is read relative to the file that holds it.
+ */
+interface IgnoreLevel {
+  rules: Ignore;
+  pathOf: (rel: string) => string | null;
+}
+
+function rulesIn(dir: string, names: string[]): Ignore | null {
+  const found = names.map((n) => path.join(dir, n)).filter((f) => fs.existsSync(f));
+  if (found.length === 0) return null;
+  const rules = ignore();
+  for (const file of found) rules.add(fs.readFileSync(file, 'utf-8'));
+  return rules;
+}
+
+/**
+ * The .gitignore files between the repository root and root, and the
+ * repository's info/exclude, shallowest first. Outside a repository there are
+ * none: no directory above root says what belongs to the project.
+ */
+function ancestorLevels(root: string): IgnoreLevel[] {
+  let top: string;
+  try {
+    top = fs.realpathSync(gitIn(root, ['rev-parse', '--show-toplevel']));
+  } catch {
+    return [];
   }
-  return ig;
+  const real = fs.realpathSync(root);
+  const fromTop = path.relative(top, real);
+  if (fromTop === '' || fromTop.startsWith('..')) return [];
+  const levels: IgnoreLevel[] = [];
+  const at = (dir: string, rules: Ignore | null): void => {
+    if (!rules) return;
+    const prefix = path.relative(dir, real).split(path.sep).join('/');
+    levels.push({ rules, pathOf: (rel) => `${prefix}/${rel}` });
+  };
+  try {
+    const exclude = gitIn(root, ['rev-parse', '--git-path', 'info/exclude']);
+    at(top, rulesIn(path.dirname(path.resolve(root, exclude)), [path.basename(exclude)]));
+  } catch {
+    // A repository without info/exclude has nothing to add.
+  }
+  const parts = fromTop.split(path.sep);
+  for (let i = 0; i < parts.length; i++) {
+    const dir = path.join(top, ...parts.slice(0, i));
+    at(dir, rulesIn(dir, ['.gitignore']));
+  }
+  return levels;
+}
+
+/**
+ * Whether rel is ignored, the way git decides it: every level that has a rule
+ * for it is read from the shallowest to the deepest, and the last one that
+ * matches, ignoring or re-including, wins.
+ */
+function ignored(levels: IgnoreLevel[], rel: string, isDir: boolean): boolean {
+  let out = false;
+  for (const level of levels) {
+    const p = level.pathOf(rel);
+    if (p === null) continue;
+    const verdict = level.rules.test(isDir ? `${p}/` : p);
+    if (verdict.ignored) out = true;
+    else if (verdict.unignored) out = false;
+  }
+  return out;
 }
 
 /** The files a deploy of root uploads, relative to root with forward slashes, sorted. */
 export function selectSourceFiles(root: string): string[] {
-  const ig = ignoreRules(root);
+  const base: IgnoreLevel[] = [
+    ...ancestorLevels(root),
+    { rules: ignore().add(DEFAULT_IGNORE_PATTERNS), pathOf: (rel) => rel },
+  ];
   const files: string[] = [];
-  const walk = (dir: string): void => {
+  const walk = (dir: string, levels: IgnoreLevel[]): void => {
+    const here = path.relative(root, dir).split(path.sep).join('/');
+    const rules = rulesIn(dir, IGNORE_FILES);
+    if (rules) {
+      const pathOf = here === ''
+        ? (rel: string) => rel
+        : (rel: string) => (rel.startsWith(`${here}/`) ? rel.slice(here.length + 1) : null);
+      levels = [...levels, { rules, pathOf }];
+    }
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(root, full).split(path.sep).join('/');
-      if (ig.ignores(entry.isDirectory() ? `${rel}/` : rel)) continue;
-      if (entry.isDirectory()) walk(full);
+      if (ignored(levels, rel, entry.isDirectory())) continue;
+      if (entry.isDirectory()) walk(full, levels);
       else if (entry.isFile()) files.push(rel);
     }
   };
-  walk(root);
+  walk(root, base);
   return files.sort();
 }
 
@@ -79,7 +152,12 @@ export async function createSourceArchive(root: string, files: string[]): Promis
     fs.writeFileSync(archive, gzipSync(Buffer.alloc(1024)), { mode: 0o600 });
     return archive;
   }
-  await tar.create({ gzip: true, file: archive, cwd: root, portable: true, noDirRecurse: true }, files);
+  // tar reads a name that starts with @ as an archive to append (npm scopes
+  // start with one), so every path is given as ./<path>.
+  await tar.create(
+    { gzip: true, file: archive, cwd: root, portable: true, noDirRecurse: true },
+    files.map((f) => `./${f}`),
+  );
   return archive;
 }
 
