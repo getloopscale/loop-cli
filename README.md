@@ -337,7 +337,7 @@ the platform decomposition and now ships as a standalone repo.
 
 ## Status
 
-> **Beta** (`v0.6.2`). The core flow (deploy, stream logs, roll back) is complete.
+> **Beta** (`v0.7.0`). The core flow (deploy, stream logs, roll back) is complete.
 > Exit codes and `--json` output are a stable contract, checked by a consumer-driven
 > contract test against the engine API. Install it with `npm install -g loopscale`.
 > Until 1.0, a minor version can carry a breaking change, and each one is listed in
