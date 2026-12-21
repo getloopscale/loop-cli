@@ -1935,20 +1935,6 @@ describe('DeployCommand', () => {
       expect(errOutput).not.toMatch(/cluster|manifest/i);
     });
 
-    it('still exits 0 when the stream drops after a build that succeeded', async () => {
-      const deps = createMockDeps({
-        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
-        connectSSE: jest.fn().mockImplementation(
-          (_buildId: string, onEvent: (event: SSEEvent) => void) => {
-            onEvent({ type: 'stream.error', data: { error: 'socket hang up' } });
-            return { close: jest.fn() };
-          }
-        ),
-      });
-      const exitCode = await new DeployCommand(deps).execute({});
-      expect(exitCode).toBe(0);
-    });
-
     // The API sends two events for a sync that timed out: deploy.sync_failed and
     // rollout.aborted. The first one fetches recent logs before it reports, and
     // the second was reported in that gap, so --json printed two documents.
@@ -2024,6 +2010,117 @@ describe('DeployCommand', () => {
       expect(parsed.reason).toBe('HEALTH_PROBE_FAILED');
       expect(parsed.build_id).toBe('build-deadbeef');
       expect(parsed.deploy_id).toBe('d-1234');
+    });
+  });
+
+  // A stream that ends before deploy.completed says nothing about the deploy.
+  // The CLI exited 0 because the build had succeeded while --json printed
+  // exit_code 3 and no status (staging, 2026-12-21). It now follows the build's
+  // deploy_status until it is final, and the one document it prints agrees
+  // with the exit code.
+  describe('after the stream ends early', () => {
+    const lostStream = (type: string, data: Record<string, unknown> = {}) =>
+      jest.fn().mockImplementation((_buildId: string, onEvent: (event: SSEEvent) => void) => {
+        onEvent({ type, data });
+        return { close: jest.fn() };
+      });
+    const clock = () => {
+      let t = 0;
+      return { now: () => t, sleep: jest.fn(async (ms: number) => { t += ms; }) };
+    };
+    const lastJSON = (deps: DeployDeps) => {
+      const calls = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]);
+      const docs = calls.filter((line) => line.trim().startsWith('{'));
+      expect(docs).toHaveLength(1);
+      return JSON.parse(docs[0]);
+    };
+
+    it.each(['stream.closed', 'stream.error', 'stream.timeout'])(
+      'waits for the deploy after %s and exits 0 with status success once it succeeded', async (type) => {
+        const c = clock();
+        const getBuildStatus = jest.fn()
+          .mockResolvedValueOnce({ status: 'SUCCEEDED', deploy_status: 'in_progress' })
+          .mockResolvedValueOnce({ status: 'SUCCEEDED', deploy_status: 'in_progress' })
+          .mockResolvedValue({ status: 'SUCCEEDED', deploy_status: 'succeeded' });
+        const deps = createMockDeps({ connectSSE: lostStream(type), getBuildStatus, now: c.now, sleep: c.sleep });
+
+        const exitCode = await new DeployCommand(deps).execute({ json: true });
+
+        expect(exitCode).toBe(0);
+        const doc = lastJSON(deps);
+        expect(doc.status).toBe('success');
+        expect(doc.build_id).toBe('build-deadbeef');
+        expect(getBuildStatus).toHaveBeenCalledTimes(3);
+      });
+
+    it('exits 3 with status unknown when the deploy is still running at the deadline', async () => {
+      const c = clock();
+      const deps = createMockDeps({
+        connectSSE: lostStream('stream.closed'),
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED', deploy_status: 'in_progress' }),
+        now: c.now,
+        sleep: c.sleep,
+      });
+
+      const exitCode = await new DeployCommand(deps).execute({ json: true });
+
+      expect(exitCode).toBe(3);
+      const doc = lastJSON(deps);
+      expect(doc.status).toBe('unknown');
+      expect(doc.exit_code).toBe(3);
+      expect(doc.code).toBe('STREAM_CLOSED');
+      expect(doc.error).toContain('loopscale build inspect build-deadbeef');
+    });
+
+    it('exits 3 with status failed when the deploy failed', async () => {
+      const c = clock();
+      const deps = createMockDeps({
+        connectSSE: lostStream('stream.error', { error: 'socket hang up' }),
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED', deploy_status: 'failed', deploy_error: 'sync timed out' }),
+        now: c.now,
+        sleep: c.sleep,
+      });
+
+      const exitCode = await new DeployCommand(deps).execute({ json: true });
+
+      expect(exitCode).toBe(3);
+      const doc = lastJSON(deps);
+      expect(doc.status).toBe('failed');
+      expect(doc.exit_code).toBe(3);
+      expect(doc.error).toContain('sync timed out');
+    });
+
+    it('exits 2 with status failed when the build itself failed', async () => {
+      const c = clock();
+      const deps = createMockDeps({
+        connectSSE: lostStream('stream.closed'),
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'FAILED', error_message: 'npm ci failed' }),
+        now: c.now,
+        sleep: c.sleep,
+      });
+
+      const exitCode = await new DeployCommand(deps).execute({ json: true });
+
+      expect(exitCode).toBe(2);
+      const doc = lastJSON(deps);
+      expect(doc.status).toBe('failed');
+      expect(doc.exit_code).toBe(2);
+    });
+
+    it('does not report success in human mode before the deploy is confirmed', async () => {
+      const c = clock();
+      const deps = createMockDeps({
+        connectSSE: lostStream('stream.closed'),
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'SUCCEEDED' }),
+        now: c.now,
+        sleep: c.sleep,
+      });
+
+      const exitCode = await new DeployCommand(deps).execute({});
+
+      expect(exitCode).toBe(3);
+      const err = (deps.writeError as jest.Mock).mock.calls.map((x: string[]) => x[0]).join(' ');
+      expect(err).toContain('loopscale build inspect build-deadbeef');
     });
   });
 

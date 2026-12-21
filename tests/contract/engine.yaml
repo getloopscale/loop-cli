@@ -112,6 +112,26 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Project" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [projects]
+      summary: Delete a project (asynchronous since loop-runtime#1011)
+      responses:
+        "202": { $ref: "#/components/responses/DeletionAccepted" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/project-deletions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [projects]
+      summary: Progress of a project or project environment deletion
+      responses:
+        "200":
+          description: deletion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectDeletion" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/projects/{name}/status:
     parameters: [{ $ref: "#/components/parameters/ProjectName" }]
@@ -463,9 +483,9 @@ paths:
       - { name: env, in: path, required: true, schema: { type: string } }
     delete:
       tags: [environments]
-      summary: Delete a project environment
+      summary: Delete a project environment (asynchronous since loop-runtime#1011)
       responses:
-        "200": { description: deleted }
+        "202": { $ref: "#/components/responses/DeletionAccepted" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/projects/{name}/promote:
@@ -584,8 +604,30 @@ components:
       description: resource not found
     BadRequest:
       description: invalid request
+    DeletionAccepted:
+      description: deletion accepted; a repeated request answers with the same deletion
+      headers:
+        Location: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ProjectDeletion" }
 
   schemas:
+    ProjectDeletion:
+      type: object
+      required: [id, project, environment, state, step, attempts, last_error, requested_at, updated_at, status_url]
+      properties:
+        id:           { type: string }
+        project:      { type: string }
+        environment:  { type: string }
+        state:        { type: string, enum: [deleting, deleted] }
+        step:         { type: string }
+        attempts:     { type: integer }
+        last_error:   { type: string }
+        requested_at: { type: string, format: date-time }
+        updated_at:   { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+        status_url:   { type: string }
     Health:
       type: object
       additionalProperties: true
