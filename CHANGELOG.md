@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `loopscale deploy` always uploads a tar.gz of the working directory, also inside a git work tree with commits, respecting `.gitignore` and `.loopscaleignore`. The platform builds from a verified archive and refuses a git bundle with `SOURCE_ARCHIVE_REJECTED` (getloopscale/loop-runtime#1072).
+
 ## [0.7.0] - 2026-12-21
 
 ### Changed

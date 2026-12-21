@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
-import { execSync, execFile } from 'child_process';
-import { promisify } from 'util';
+import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DESCRIPTOR_FILE_NAMES } from './loopscale-yaml';
@@ -10,8 +9,6 @@ import * as os from 'os';
 import * as crypto from 'crypto';
 import * as tar from 'tar';
 import ignore from 'ignore';
-
-const execFileAsync = promisify(execFile);
 
 /** Default patterns excluded from content hash and tar bundles. */
 const DEFAULT_IGNORE_PATTERNS = [
@@ -124,25 +121,13 @@ export function hasLockfile(): boolean {
 }
 
 /**
- * Creates a source bundle: git bundle (with .git) or tar.gz (without).
+ * Creates the source bundle a deploy uploads: a tar.gz of the working
+ * directory, respecting ignore patterns, inside a git work tree or not. The
+ * platform builds from that archive and refuses a git bundle.
  * Returns the path to the temporary bundle file.
  */
 export async function createSourceBundle(): Promise<string> {
-  if (hasGitRepo()) {
-    try {
-      return await createGitBundle();
-    } catch {
-      // git bundle failed (no commits?) — fall through to tar
-    }
-  }
   return await createTarBundle();
-}
-
-/** Creates a git bundle from HEAD. */
-export async function createGitBundle(): Promise<string> {
-  const tmpFile = path.join(os.tmpdir(), `loopscale-bundle-${Date.now()}.bundle`);
-  await execFileAsync('git', ['bundle', 'create', tmpFile, 'HEAD']);
-  return tmpFile;
 }
 
 /** Creates a tar.gz bundle of the current directory, respecting ignore patterns. */
