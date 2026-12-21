@@ -28,10 +28,9 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       },
     }),
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
-    hasGitRepo: jest.fn().mockReturnValue(false),
-    hasUncommittedChanges: jest.fn().mockReturnValue(false),
     hasLockfile: jest.fn().mockReturnValue(true),
-    getSourceIdentifier: jest.fn().mockReturnValue('abc1234'),
+    selectSourceFiles: jest.fn().mockReturnValue(['package.json', 'src/index.js']),
+    getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
     createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api'] }),
     submitBuild: jest.fn().mockResolvedValue({ build_id: 'b1', deploy_id: 'd1', status: 'queued' }),
@@ -134,7 +133,7 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     const deps = createMockDeps({ findServicesJson });
     const cmd = new DeployCommand(deps);
     await cmd.execute({ env: 'production', json: true, servicesJson: '/custom/out/services.json' });
-    expect(findServicesJson).toHaveBeenCalledWith('/custom/out/services.json');
+    expect(findServicesJson).toHaveBeenCalledWith('/project', '/custom/out/services.json');
   });
 
   it('exits with SERVICES_JSON_OVERRIDE_INVALID when override target absent', async () => {
@@ -159,10 +158,9 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
     const depsWithoutFindServicesJson: DeployDeps = {
       getToken: () => null,
       findLoopScaleYaml: () => null,
-      hasGitRepo: () => false,
-      hasUncommittedChanges: () => false,
       hasLockfile: () => false,
-      getSourceIdentifier: () => 'x',
+      selectSourceFiles: () => [],
+      getSourceProvenance: () => ({ commit: null, treeModified: false }),
       createSourceBundle: async () => '/tmp/bundle',
       uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
@@ -207,7 +205,6 @@ describe('T3.1a — deploy carries services.json runtime into the build payload'
       }),
       findServicesJson: jest.fn().mockReturnValue({ path: servicesJsonPath }),
       uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: Object.keys(apps) }),
-      hasGitRepo: jest.fn().mockReturnValue(true),
       ...overrides,
     });
   }

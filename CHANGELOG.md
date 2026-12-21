@@ -8,7 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- `loopscale deploy` always uploads a tar.gz of the working directory, also inside a git work tree with commits, respecting `.gitignore` and `.loopscaleignore`. The platform builds from a verified archive and refuses a git bundle with `SOURCE_ARCHIVE_REJECTED` (getloopscale/loop-runtime#1072).
+- `loopscale deploy` uploads a tar.gz of the directory that holds `loopscale.yaml` as it is on disk, inside a git work tree with commits too: local changes and untracked files are included, and what `.gitignore`, `.loopscaleignore` and the defaults exclude is not. The platform builds from a verified archive and refuses a git bundle with `SOURCE_ARCHIVE_REJECTED` (#125, getloopscale/loop-runtime#1072).
+- `loopscale deploy` no longer says "Only committed code will be deployed". It says how many files it uploads from which directory, names the commit the tree came from and whether it has local changes, and after the upload prints the reference the platform keeps the source under (`ch-<digest>`), which the build uses (#125).
+- `loopscale deploy` sends the commit the source came from and whether the tree differed from it (`source_commit`, `source_tree_modified`) as provenance beside the archive (#125).
+
+### Fixed
+- `loopscale deploy` run from a subdirectory uploads the project, from the directory of `loopscale.yaml`, instead of the subdirectory. Outside a git repository it now finds `loopscale.yaml` in a parent directory (#125).
+- The warning about potentially sensitive files inspects the files the deploy uploads, untracked ones included, instead of the files git tracks (#125).
 
 ## [0.7.0] - 2026-12-21
 

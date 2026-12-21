@@ -63,10 +63,43 @@ function textResponse(status: number, text: string): Response {
   } as unknown as Response;
 }
 
+const NO_COMMIT = { commit: null, treeModified: false };
+
 describe('uploadSource', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     mockFsReads();
+  });
+
+  // The commit travels as provenance beside the archive, apart from the source's
+  // identity, which the platform takes from the archive's content. The API reads
+  // the parts in order, so both come before the bundle.
+  describe('provenance', () => {
+    async function sentParts(provenance: { commit: string | null; treeModified: boolean }): Promise<[string, string][]> {
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jsonResponse(200, { commit_sha: 'ch-abc', apps: ['api'] })
+      );
+      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/services.json', provenance);
+      const body = (fetchSpy.mock.calls[0][1] as RequestInit).body as FormData;
+      return [...body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'file']);
+    }
+
+    it('sends the commit and whether the tree was modified before the bundle', async () => {
+      const commit = 'a'.repeat(40);
+      expect(await sentParts({ commit, treeModified: true })).toEqual([
+        ['services_json', 'file'],
+        ['source_commit', commit],
+        ['source_tree_modified', 'true'],
+        ['bundle', 'file'],
+      ]);
+    });
+
+    it('sends no provenance for a source that has no commit', async () => {
+      expect(await sentParts(NO_COMMIT)).toEqual([
+        ['services_json', 'file'],
+        ['bundle', 'file'],
+      ]);
+    });
   });
 
   describe('F-01: timeout when API unreachable', () => {
@@ -75,7 +108,7 @@ describe('uploadSource', () => {
         jsonResponse(200, { commit_sha: 'abc123', apps: ['api'] })
       );
 
-      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
 
       const callArgs = fetchSpy.mock.calls[0];
       const init = callArgs[1] as RequestInit;
@@ -87,11 +120,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(timeoutError);
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -105,11 +138,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(connError);
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -121,11 +154,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network error'));
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -143,7 +176,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -166,7 +199,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -183,7 +216,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -202,7 +235,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -219,7 +252,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -237,7 +270,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -257,7 +290,7 @@ describe('uploadSource', () => {
       );
 
       const result = await uploadSource(
-        'http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml'
+        'http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT
       );
 
       expect(result).toEqual({ commit_sha: 'abc123', apps: ['api', 'web'] });
@@ -271,7 +304,7 @@ describe('uploadSource', () => {
       const originalErr = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -286,7 +319,7 @@ describe('uploadSource', () => {
       });
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -299,7 +332,7 @@ describe('uploadSource', () => {
       const originalErr = new Error('something exploded');
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml', NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);

@@ -5,11 +5,10 @@ import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { ApiError } from '../api/client';
 import { UPLOAD_TIMEOUT_MS } from '../config/constants';
+import type { UploadResult } from '../commands/deploy-types';
+import type { SourceProvenance } from './source-tree';
 
-export interface UploadResult {
-  commit_sha: string;
-  apps: string[];
-}
+export type { UploadResult } from '../commands/deploy-types';
 
 /**
  * Create a Blob from a file by reading it into memory.
@@ -42,6 +41,7 @@ export async function uploadSource(
   token: string | null,
   bundlePath: string,
   servicesJsonPath: string,
+  provenance: SourceProvenance,
 ): Promise<UploadResult> {
   // Plan v1.2 EC-5 (multipart field order): services_json MUST be appended
   // BEFORE bundle. Node's fetch + FormData preserves insertion order; the
@@ -53,6 +53,11 @@ export async function uploadSource(
 
   const formData = new FormData();
   formData.append('services_json', jsonBlob, 'services.json');
+  // Provenance only: the platform names the source by the archive's content.
+  if (provenance.commit !== null) {
+    formData.append('source_commit', provenance.commit);
+    formData.append('source_tree_modified', String(provenance.treeModified));
+  }
   formData.append('bundle', bundleBlob, path.basename(bundlePath));
 
   const headers: Record<string, string> = {};

@@ -11,6 +11,7 @@ import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts }
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
+import { sensitiveFilesIn, type SourceProvenance } from '../adapters/source-tree';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -40,6 +41,8 @@ export type { DeployDeps, DeployOptions } from './deploy-types';
 /** Result of validatePrerequisites — carries validated state needed by subsequent phases. */
 interface PrerequisiteResult {
   config: { project: string; apps: Record<string, unknown> };
+  /** The directory that holds the descriptor: what the deploy uploads, wherever it runs from. */
+  root: string;
   servicesJsonPath: string;
   /** Set when the manifest was built from the descriptor: a temporary file to remove after the upload. */
   generatedManifestPath: string | null;
@@ -72,12 +75,12 @@ export class DeployCommand {
       return prereqResult;
     }
 
-    const { config, servicesJsonPath, generatedManifestPath, selectedApps, appUnits } = prereqResult;
+    const { config, root, servicesJsonPath, generatedManifestPath, selectedApps, appUnits } = prereqResult;
 
     // Phase 2: Create source bundle and upload (traced)
     const uploadResult = await tracer.startActiveSpan('loopscale.cli.deploy.bundle', async (span) => {
       try {
-        const result = await this.createAndUploadBundle(opts, config, servicesJsonPath);
+        const result = await this.createAndUploadBundle(opts, config, root, servicesJsonPath);
         if (typeof result === 'number') {
           span.setStatus({ code: SpanStatusCode.ERROR, message: `exit ${result}` });
         }
@@ -131,6 +134,7 @@ export class DeployCommand {
     if (!yamlResult) {
       return exitWithError(this.deps, opts, 'No loopscale.yaml found. Run: loopscale init', 1, 'MISSING_CONFIG');
     }
+    const root = path.dirname(yamlResult.path);
 
     // 3b. Check for YAML parse errors
     if (yamlResult.parseError) {
@@ -203,7 +207,7 @@ export class DeployCommand {
     }
     let servicesJsonResult: { path: string } | null;
     try {
-      servicesJsonResult = this.deps.findServicesJson(opts.servicesJson);
+      servicesJsonResult = this.deps.findServicesJson(root, opts.servicesJson);
     } catch (err) {
       return exitWithError(this.deps, opts, (err as Error).message, 1, 'SERVICES_JSON_OVERRIDE_INVALID');
     }
@@ -285,6 +289,7 @@ export class DeployCommand {
 
     return {
       config,
+      root,
       servicesJsonPath: servicesJsonResult.path,
       generatedManifestPath,
       environment,
@@ -341,21 +346,15 @@ export class DeployCommand {
   private async createAndUploadBundle(
     opts: import('./deploy-types').DeployOptions,
     config: { apps: Record<string, unknown> },
+    root: string,
     servicesJsonPath: string,
   ): Promise<import('./deploy-types').UploadResult | number> {
-    // 8. Warn about uncommitted changes (only relevant for git projects)
-    if (this.deps.hasGitRepo() && this.deps.hasUncommittedChanges()) {
-      if (!opts.json) {
-        this.deps.writeTo('Warning: You have uncommitted changes. Only committed code will be deployed.');
-      }
-    }
-
-    // 8b. Warn about missing lockfile (F-03: fail-fast before upload)
-    if (!this.deps.hasLockfile()) {
+    // 8. Warn about missing lockfile (F-03: fail-fast before upload)
+    if (!this.deps.hasLockfile(root)) {
       const appPaths = Object.values(config.apps).map((a) => (a as Record<string, unknown>).path as string).filter(p => p && p !== '.');
       const hasAppLockfile = appPaths.some(appPath => {
         return ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'].some(
-          f => fs.existsSync(path.join(appPath, f))
+          f => fs.existsSync(path.join(root, appPath, f))
         );
       });
       if (!hasAppLockfile && !opts.json) {
@@ -363,36 +362,39 @@ export class DeployCommand {
       }
     }
 
-    // 9. Validate source is deployable (has files)
-    let sourceVersion: string;
+    // 9. One selection of files: the warning below inspects what the archive holds.
+    let files: string[];
+    let provenance: SourceProvenance;
     try {
-      sourceVersion = this.deps.getSourceIdentifier();
-    } catch {
-      return exitWithError(this.deps, opts,
-        'Failed to identify source version. Ensure your project has files to deploy.',
-        1, 'SOURCE_ID_FAILED');
+      files = this.deps.selectSourceFiles(root);
+      provenance = this.deps.getSourceProvenance(root);
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
+    if (files.length === 0) {
+      return exitWithError(this.deps, opts, `No files to deploy under ${root}. Check .gitignore and .loopscaleignore.`, 1, 'SOURCE_ID_FAILED');
     }
 
-    // 9a. Show deploy source feedback
+    // 9a. Say what is uploaded: the files on disk, not a commit.
     if (!opts.json) {
-      if (this.deps.hasGitRepo()) {
-        this.deps.writeTo(`Deploying from git commit ${sourceVersion.substring(0, 12)}`);
-      } else {
-        this.deps.writeTo(`Deploying all files in current directory (version: ${sourceVersion.substring(0, 15)})`);
+      this.deps.writeTo(`Deploying ${files.length} files from ${root}, as they are on disk: local changes and untracked files are included, ignored files are not.`);
+      if (provenance.commit !== null) {
+        const state = provenance.treeModified ? ', with local changes' : '';
+        this.deps.writeTo(`Taken from git commit ${provenance.commit.substring(0, 12)}${state}.`);
       }
     }
 
     // 9b. Warn about potentially sensitive files
-    const sensitiveFiles = this.deps.checkSensitiveFiles?.() ?? [];
+    const sensitiveFiles = sensitiveFilesIn(files);
     if (sensitiveFiles.length > 0 && !opts.json) {
       this.deps.writeTo(`Warning: Potentially sensitive files detected: ${sensitiveFiles.join(', ')}`);
       this.deps.writeTo('These files will be included in the deploy bundle.');
     }
 
-    // 10. Create source bundle (git bundle or tar.gz)
+    // 10. Pack the selection as a tar.gz
     let bundlePath: string;
     try {
-      bundlePath = await this.deps.createSourceBundle();
+      bundlePath = await this.deps.createSourceBundle(root, files);
     } catch (err) {
       return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
     }
@@ -414,7 +416,7 @@ export class DeployCommand {
     // 11. Upload source
     let uploadResult: import('./deploy-types').UploadResult;
     try {
-      uploadResult = await this.deps.uploadSource(bundlePath, servicesJsonPath);
+      uploadResult = await this.deps.uploadSource(bundlePath, servicesJsonPath, provenance);
     } catch (err) {
       this.deps.cleanupFile(bundlePath);
       return handleError(this.deps, opts, err, 'Upload rejected');
@@ -422,6 +424,11 @@ export class DeployCommand {
 
     // 12. Cleanup temp file
     this.deps.cleanupFile(bundlePath);
+
+    // 12b. The platform names the source by its content; that name is what the build uses.
+    if (!opts.json) {
+      this.deps.writeTo(`Uploaded source ${uploadResult.commit_sha}`);
+    }
 
     return uploadResult;
   }
