@@ -73,7 +73,7 @@ describe('DeployCommand', () => {
       expect(deps.getToken).toHaveBeenCalled();
       expect(deps.findLoopScaleYaml).toHaveBeenCalled();
       expect(deps.selectSourceFiles).toHaveBeenCalledWith('/project');
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js'], '/tmp/bundle.bundle');
       expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.uploadSource).toHaveBeenCalled();
       expect(deps.submitBuild).toHaveBeenCalled();
@@ -1257,9 +1257,24 @@ describe('DeployCommand', () => {
       await new DeployCommand(deps).execute({});
 
       expect(output(deps)).toContain(
-        'Files are left out by .gitignore and .loopscaleignore files from the repository root down, .git/info/exclude and the defaults (node_modules, .git, .env and build output); your global git excludes (core.excludesFile) are not read.',
+        'Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.',
       );
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js'], '/tmp/bundle.bundle');
+    });
+
+    // The provenance reads the archive, so it runs on the packed bytes; when it
+    // fails the archive is removed and nothing is uploaded.
+    it('computes the provenance of the packed archive and removes the archive when that fails', async () => {
+      const createSourceBundle = jest.fn().mockResolvedValue('/tmp/bundle.bundle');
+      const getSourceProvenance = jest.fn().mockRejectedValue(new Error('fatal: bad object'));
+      const deps = createMockDeps({ createSourceBundle, getSourceProvenance });
+      const exitCode = await new DeployCommand(deps).execute({});
+
+      expect(exitCode).toBe(1);
+      expect(createSourceBundle.mock.invocationCallOrder[0]).toBeLessThan(getSourceProvenance.mock.invocationCallOrder[0]);
+      expect(deps.cleanupFile).toHaveBeenCalledWith('/tmp/bundle.bundle');
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+      expect((deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n')).toContain('fatal: bad object');
     });
 
     it('shows the reference the platform answered as the source', async () => {

@@ -111,8 +111,8 @@ export interface DeployDeps {
   hasLockfile: (root: string) => boolean;
   /** The files a deploy of root uploads (adapters/source-tree): the one selection every step uses. */
   selectSourceFiles: (root: string) => string[];
-  /** The commit checked out under root and whether the files under it differ from that commit. */
-  getSourceProvenance: (root: string, files: string[]) => SourceProvenance;
+  /** The commit checked out under root and whether the archive packed from files differs from it. */
+  getSourceProvenance: (root: string, files: string[], archive: string) => Promise<SourceProvenance>;
   /** Packs the selected files of root as a tar.gz and returns the temporary file's path. */
   createSourceBundle: (root: string, files: string[]) => Promise<string>;
   uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) => Promise<UploadResult>;

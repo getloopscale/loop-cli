@@ -364,10 +364,8 @@ export class DeployCommand {
 
     // 9. One selection of files: the warning below inspects what the archive holds.
     let files: string[];
-    let provenance: SourceProvenance;
     try {
       files = this.deps.selectSourceFiles(root);
-      provenance = this.deps.getSourceProvenance(root, files);
     } catch (err) {
       return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
     }
@@ -375,29 +373,38 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, `No files to deploy under ${root}. Check .gitignore and .loopscaleignore.`, 1, 'SOURCE_ID_FAILED');
     }
 
-    // 9a. Say what is uploaded: the files on disk, not a commit.
+    // 9a. Pack the selection as a tar.gz
+    let bundlePath: string;
+    try {
+      bundlePath = await this.deps.createSourceBundle(root, files);
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
+    }
+
+    // 9b. The provenance describes the bytes packed, not the disk after the pack.
+    let provenance: SourceProvenance;
+    try {
+      provenance = await this.deps.getSourceProvenance(root, files, bundlePath);
+    } catch (err) {
+      this.deps.cleanupFile(bundlePath);
+      return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
+
+    // 10. Say what is uploaded: the files on disk, not a commit.
     if (!opts.json) {
       this.deps.writeTo(`Deploying ${files.length} files from ${root}, as they are on disk: local changes and untracked files are included, ignored files are not.`);
-      this.deps.writeTo('Files are left out by .gitignore and .loopscaleignore files from the repository root down, .git/info/exclude and the defaults (node_modules, .git, .env and build output); your global git excludes (core.excludesFile) are not read.');
+      this.deps.writeTo('Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.');
       if (provenance.commit !== null) {
         const state = provenance.treeModified ? ', with local changes' : '';
         this.deps.writeTo(`Taken from git commit ${provenance.commit.substring(0, 12)}${state}.`);
       }
     }
 
-    // 9b. Warn about potentially sensitive files
+    // 10a. Warn about potentially sensitive files
     const sensitiveFiles = sensitiveFilesIn(files);
     if (sensitiveFiles.length > 0 && !opts.json) {
       this.deps.writeTo(`Warning: Potentially sensitive files detected: ${sensitiveFiles.join(', ')}`);
       this.deps.writeTo('These files will be included in the deploy bundle.');
-    }
-
-    // 10. Pack the selection as a tar.gz
-    let bundlePath: string;
-    try {
-      bundlePath = await this.deps.createSourceBundle(root, files);
-    } catch (err) {
-      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
     }
 
     // 10b. Validate bundle size before upload (MOD-5)

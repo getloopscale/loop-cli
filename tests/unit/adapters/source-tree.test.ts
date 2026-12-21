@@ -36,8 +36,19 @@ function archiveEntries(archive: string): Map<string, string> {
   }
 }
 
-function provenanceOf(root: string): ReturnType<typeof getSourceProvenance> {
-  return getSourceProvenance(root, selectSourceFiles(root));
+// The provenance of what a deploy of root would upload: the selection, packed.
+async function provenanceOf(root: string): Promise<{ commit: string | null; treeModified: boolean }> {
+  const files = selectSourceFiles(root);
+  const archive = await createSourceArchive(root, files);
+  try {
+    return await provenanceOfArchive(root, files, archive);
+  } finally {
+    fs.unlinkSync(archive);
+  }
+}
+
+function provenanceOfArchive(root: string, files: string[], archive: string): Promise<{ commit: string | null; treeModified: boolean }> {
+  return Promise.resolve((getSourceProvenance as unknown as (r: string, f: string[], a: string) => { commit: string | null; treeModified: boolean })(root, files, archive));
 }
 
 async function packed(root: string, files: string[]): Promise<string[]> {
@@ -97,7 +108,7 @@ describe('the source a deploy uploads', () => {
     }
   });
 
-  it('does not depend on the directory the command runs from', () => {
+  it('does not depend on the directory the command runs from', async () => {
     const cwd = process.cwd();
     try {
       process.chdir(path.join(root, 'src'));
@@ -111,17 +122,17 @@ describe('the source a deploy uploads', () => {
     }
   });
 
-  it('names the commit it was taken from and whether the tree differs from it', () => {
+  it('names the commit it was taken from and whether the tree differs from it', async () => {
     const head = git(repo, 'rev-parse', 'HEAD');
-    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: false });
+    expect(await provenanceOf(root)).toEqual({ commit: head, treeModified: false });
 
     fs.writeFileSync(path.join(root, 'untracked.js'), 'never committed');
-    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: true });
+    expect(await provenanceOf(root)).toEqual({ commit: head, treeModified: true });
 
     // A change outside the project does not modify the project's tree.
     fs.rmSync(path.join(root, 'untracked.js'));
     fs.writeFileSync(path.join(repo, 'README.md'), 'changed outside');
-    expect(provenanceOf(root)).toEqual({ commit: head, treeModified: false });
+    expect(await provenanceOf(root)).toEqual({ commit: head, treeModified: false });
   });
 
   // An ignore file applies to the directory it sits in and below, with its
@@ -146,7 +157,7 @@ describe('the source a deploy uploads', () => {
       fs.unlinkSync(archive);
     }
     // What git ignores is neither uploaded nor a local change.
-    expect(provenanceOf(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
+    expect(await provenanceOf(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
   });
 
   it('honours the ignore files inside the project, each relative to its own directory', async () => {
@@ -197,10 +208,10 @@ describe('the source a deploy uploads', () => {
     }
   });
 
-  it('has no commit outside a git repository', () => {
+  it('has no commit outside a git repository', async () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-plain-'));
     try {
-      expect(provenanceOf(plain)).toEqual({ commit: null, treeModified: false });
+      expect(await provenanceOf(plain)).toEqual({ commit: null, treeModified: false });
     } finally {
       fs.rmSync(plain, { recursive: true, force: true });
     }
@@ -222,7 +233,7 @@ describe('findDeployDescriptor', () => {
 
   // Without git there is no repository root to stop at: the search walks up to the
   // filesystem root, so a deploy from a subdirectory finds the project's descriptor.
-  it('finds the descriptor from a subdirectory of a project with no git', () => {
+  it('finds the descriptor from a subdirectory of a project with no git', async () => {
     expect(findDeployDescriptor(path.join(dir, 'src', 'deep'))?.path).toBe(path.join(dir, 'loopscale.yaml'));
     expect(findDeployDescriptor(dir)?.path).toBe(path.join(dir, 'loopscale.yaml'));
   });
@@ -239,7 +250,7 @@ describe('selectSourceFiles and sensitiveFilesIn', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('leaves out .env files and what .loopscaleignore names', () => {
+  it('leaves out .env files and what .loopscaleignore names', async () => {
     fs.writeFileSync(path.join(dir, 'index.js'), 'app');
     fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=x');
     fs.writeFileSync(path.join(dir, '.env.production'), 'TOKEN=y');
@@ -248,7 +259,7 @@ describe('selectSourceFiles and sensitiveFilesIn', () => {
     expect(selectSourceFiles(dir)).toEqual(['.loopscaleignore', 'index.js']);
   });
 
-  it('names the files whose name suggests a credential', () => {
+  it('names the files whose name suggests a credential', async () => {
     expect(sensitiveFilesIn(['src/app.js', 'deploy.key', 'certs/server.pem', 'aws-credentials.json', 'README.md'])).toEqual([
       'deploy.key', 'certs/server.pem', 'aws-credentials.json',
     ]);
@@ -302,9 +313,9 @@ describe('the selection and its provenance follow the repository', () => {
 
     expect(selectSourceFiles(repo)).not.toContain('local-only.txt');
     expect(await packed(repo, selectSourceFiles(repo))).not.toContain('local-only.txt');
-    expect(provenanceOf(repo).treeModified).toBe(false);
+    expect((await provenanceOf(repo)).treeModified).toBe(false);
     expect(selectSourceFiles(sub)).toEqual(['loopscale.yaml']);
-    expect(provenanceOf(sub).treeModified).toBe(false);
+    expect((await provenanceOf(sub)).treeModified).toBe(false);
   });
 
   it('never uploads a .git entry, file or directory, at any level', async () => {
@@ -335,33 +346,33 @@ describe('the selection and its provenance follow the repository', () => {
     }
   });
 
-  it('marks the tree modified when a file it uploads is not in the commit, even one the user ignores globally', () => {
+  it('marks the tree modified when a file it uploads is not in the commit, even one the user ignores globally', async () => {
     const globalExcludes = path.join(repo, '..', path.basename(repo) + '-excludes');
     fs.writeFileSync(globalExcludes, 'notes.txt\n');
     try {
       git(repo, 'config', 'core.excludesFile', globalExcludes);
       fs.writeFileSync(path.join(repo, 'notes.txt'), 'uploaded, never committed');
       expect(selectSourceFiles(repo)).toContain('notes.txt');
-      expect(provenanceOf(repo).treeModified).toBe(true);
+      expect((await provenanceOf(repo)).treeModified).toBe(true);
     } finally {
       fs.rmSync(globalExcludes, { force: true });
     }
   });
 
-  it('keeps the tree clean when what differs is left out of the upload', () => {
+  it('keeps the tree clean when what differs is left out of the upload', async () => {
     fs.writeFileSync(path.join(repo, '.loopscaleignore'), 'scratch/\n');
     commit(repo, 'ignore scratch');
     fs.mkdirSync(path.join(repo, 'scratch'));
     fs.writeFileSync(path.join(repo, 'scratch', 'draft.js'), 'not uploaded');
-    expect(provenanceOf(repo).treeModified).toBe(false);
+    expect((await provenanceOf(repo)).treeModified).toBe(false);
   });
 
-  it('marks the tree modified when a committed file it would upload is gone', () => {
+  it('marks the tree modified when a committed file it would upload is gone', async () => {
     fs.rmSync(path.join(repo, 'server.js'));
-    expect(provenanceOf(repo).treeModified).toBe(true);
+    expect((await provenanceOf(repo)).treeModified).toBe(true);
   });
 
-  it('matches patterns with the case sensitivity of the repository', () => {
+  it('matches patterns with the case sensitivity of the repository', async () => {
     fs.writeFileSync(path.join(repo, '.gitignore'), 'Config/\n');
     const nested = path.join(repo, 'src');
     fs.mkdirSync(nested);
@@ -409,4 +420,145 @@ describe('the archive of a selection', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+// Environment files never go up and are always flagged, whatever the case of
+// their name and whatever the repository's core.ignorecase says: a case-sensitive
+// repository must not turn .ENV into a file the deploy carries.
+describe('environment files', () => {
+  const envFiles = ['.ENV', '.Env.production', 'config/.env.LOCAL'];
+  function withEnvFiles(root: string): void {
+    fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'loopscale.yaml'), 'project: shop\n');
+    for (const f of envFiles) fs.writeFileSync(path.join(root, f), 'TOKEN=1');
+  }
+
+  it('are left out in a case-sensitive repository and outside git', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-env-git-'));
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-env-plain-'));
+    try {
+      git(repo, 'init', '-q');
+      git(repo, 'config', 'core.ignorecase', 'false');
+      for (const root of [repo, plain]) {
+        withEnvFiles(root);
+        const files = selectSourceFiles(root);
+        expect(files).toEqual(['loopscale.yaml']);
+        expect(await packed(root, files)).toEqual(['loopscale.yaml']);
+      }
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it('are flagged by the sensitive-file warning whatever their case', () => {
+    const names = ['.ENV', 'a/.Env.production', 'certs/KEY.PEM', 'ID_RSA', 'store.KEYSTORE'];
+    expect(sensitiveFilesIn(names)).toEqual(names);
+  });
+});
+
+// The provenance describes the bytes the archive holds, compared with the blobs
+// of the commit it names: neither git's index flags nor a change on disk after
+// the pack can make it say clean for an archive that differs.
+describe('the provenance of a packed source', () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-provenance-'));
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 'test@test.com');
+    git(repo, 'config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(repo, 'loopscale.yaml'), 'project: shop\n');
+    fs.writeFileSync(path.join(repo, 'server.js'), 'committed');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'initial');
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('sees a change git was told to assume unchanged', async () => {
+    git(repo, 'update-index', '--assume-unchanged', 'server.js');
+    fs.writeFileSync(path.join(repo, 'server.js'), 'changed under assume-unchanged');
+    expect(await provenanceOf(repo)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: true });
+  });
+
+  it('describes the archive, not the disk after it was packed', async () => {
+    const files = selectSourceFiles(repo);
+    fs.writeFileSync(path.join(repo, 'server.js'), 'changed before the pack');
+    const changed = await createSourceArchive(repo, files);
+    fs.writeFileSync(path.join(repo, 'server.js'), 'committed');
+    try {
+      expect((await provenanceOfArchive(repo, files, changed)).treeModified).toBe(true);
+    } finally {
+      fs.unlinkSync(changed);
+    }
+    const clean = await createSourceArchive(repo, files);
+    fs.writeFileSync(path.join(repo, 'server.js'), 'changed after the pack');
+    try {
+      expect((await provenanceOfArchive(repo, files, clean)).treeModified).toBe(false);
+    } finally {
+      fs.unlinkSync(clean);
+    }
+  });
+
+  it('sees an executable bit the commit does not have', async () => {
+    fs.chmodSync(path.join(repo, 'server.js'), 0o755);
+    git(repo, 'config', 'core.fileMode', 'false');
+    expect((await provenanceOf(repo)).treeModified).toBe(true);
+  });
+});
+
+// Only an expected absence (no repository, no ignore file) is read as nothing;
+// any other failure to read the repository stops the deploy.
+describe('reading the repository', () => {
+  let repo: string;
+  const originalPath = process.env.PATH;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-discovery-'));
+    git(repo, 'init', '-q');
+    fs.writeFileSync(path.join(repo, 'loopscale.yaml'), 'project: shop\n');
+  });
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    fs.chmodSync(path.join(repo, '.git', 'info'), 0o755);
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('fails when git fails for another reason than a missing repository', () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-fake-git-'));
+    try {
+      fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n', { mode: 0o755 });
+      process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+      expect(() => selectSourceFiles(repo)).toThrow(/dubious ownership/);
+    } finally {
+      fs.rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when the exclude file of the repository cannot be read', () => {
+    fs.chmodSync(path.join(repo, '.git', 'info'), 0o000);
+    expect(() => selectSourceFiles(repo)).toThrow();
+  });
+});
+
+// What the deploy says it reads: the .gitignore files from the repository root
+// down, and the .loopscaleignore files from the project directory down only.
+it('reads the .gitignore above the project but not a .loopscaleignore above it', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-ancestors-'));
+  try {
+    git(repo, 'init', '-q');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'by-git.txt\n');
+    fs.writeFileSync(path.join(repo, '.loopscaleignore'), 'by-loopscale.txt\n');
+    const project = path.join(repo, 'app');
+    fs.mkdirSync(project);
+    for (const f of ['loopscale.yaml', 'by-git.txt', 'by-loopscale.txt']) fs.writeFileSync(path.join(project, f), f);
+    const files = selectSourceFiles(project);
+    expect(await packed(project, files)).toEqual(['by-loopscale.txt', 'loopscale.yaml']);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
