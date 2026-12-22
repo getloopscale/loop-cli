@@ -658,8 +658,10 @@ describe('where the repository is', () => {
     const project = dir('loopscale-broken-git-');
     fs.writeFileSync(path.join(project, 'loopscale.yaml'), 'project: shop\n');
     fs.writeFileSync(path.join(project, '.git'), `gitdir: ${path.join(project, 'gone', '.git')}\n`);
-    expect(() => selectSource(project)).toThrow(/not a git repository/);
-    expect(() => findDeployDescriptor(project)).toThrow(/not a git repository/);
+    // git 2.43 says "not a git repository: <gitdir>", later ones "gitfile does not
+    // point to a valid repository: <.git>"; both name a path under the project.
+    expect(() => selectSource(project)).toThrow(project);
+    expect(() => findDeployDescriptor(project)).toThrow(project);
   });
 
   // A directory whose name starts with two dots is inside the repository.
