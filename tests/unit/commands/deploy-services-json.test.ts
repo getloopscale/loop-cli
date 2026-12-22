@@ -134,6 +134,30 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     expect(writeErrorMessages.join('\n')).toContain('/project/.loopzero/services.json appeared while the deploy read it');
   });
 
+  // The archive is removed after the upload. A removal that fails must not
+  // turn a confirmed upload into a failed deploy: the deploy keeps its outcome
+  // and reports the leftover archive on its own.
+  it('keeps the outcome of a confirmed upload when the archive cannot be removed', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['api'] });
+    const deps = createMockDeps({
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/loopscale-source-x/source.tar.gz', size: 10, files: new Map(),
+        dispose: () => { throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }); },
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(uploadSource).toHaveBeenCalled();
+    expect(exit).toBe(0);
+    const said = writeErrorMessages.join('\n');
+    expect(said).toContain('/tmp/loopscale-source-x/source.tar.gz');
+    expect(said).toContain('EBUSY');
+  });
+
   it('says what the descriptor lacks when no manifest can be built from it', async () => {
     const writeErrorMessages: string[] = [];
     const uploadSource = jest.fn();

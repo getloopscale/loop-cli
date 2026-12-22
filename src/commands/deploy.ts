@@ -415,7 +415,13 @@ export class DeployCommand {
     try {
       return await this.describeAndUpload(opts, root, selection, archive, descriptor, manifest);
     } finally {
-      archive.dispose();
+      // A removal that fails leaves a file behind; it does not change what the
+      // upload did, so it is reported on its own and the outcome stands.
+      try {
+        archive.dispose();
+      } catch (err) {
+        this.deps.writeError(`Warning: could not remove the source archive ${archive.path}: ${(err as Error).message}. Delete it by hand.`);
+      }
     }
   }
 
