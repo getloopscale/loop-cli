@@ -4,6 +4,7 @@
 // Plan v1.1 T1.2 (loopscale-cli-vercel-like-ux) — deploy command consumes
 // findServicesJson for the upload payload (NOT findLoopScaleYaml).
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -11,6 +12,12 @@ import { DeployCommand } from '../../../src/commands/deploy';
 import type { DeployDeps } from '../../../src/commands/deploy-types';
 import { ApiError } from '../../../src/api/client';
 import type { SourceSelection } from '../../../src/adapters/source-tree';
+
+/** The entry an archive holds for bytes: git's blob hashes, as the pack records them. */
+function packedFile(bytes: Buffer): { sha1: string; sha256: string; executable: boolean } {
+  const blob = (algorithm: string) => crypto.createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  return { sha1: blob('sha1'), sha256: blob('sha256'), executable: false };
+}
 
 /** A selection of files whose rules leave nothing else out. */
 function selectionOf(files: string[]): SourceSelection {
@@ -141,17 +148,23 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
   it('refuses a higher descriptor that appeared after it read loopzero.yaml', async () => {
     const writeErrorMessages: string[] = [];
     const uploadSource = jest.fn();
-    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const read = Buffer.from('project: hello\n');
     const deps = createMockDeps({
       findLoopScaleYaml: jest.fn().mockReturnValue({
-        path: '/project/loopzero.yaml', fileName: 'loopzero.yaml',
+        path: '/project/loopzero.yaml', fileName: 'loopzero.yaml', bytes: read,
         content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
       }),
       findServicesJson: jest.fn().mockReturnValue(null),
       selectSource: jest.fn().mockReturnValue(selectionOf(['loopscale.yaml', 'loopzero.yaml', 'server.js'])),
       createSourceBundle: jest.fn().mockResolvedValue({
         path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
-        files: new Map([['loopscale.yaml', packed], ['server.js', packed]]),
+        // The archive holds the loopzero.yaml the deploy read, byte for byte, and
+        // the loopscale.yaml that appeared beside it.
+        files: new Map([
+          ['loopscale.yaml', packedFile(Buffer.from('project: other\n'))],
+          ['loopzero.yaml', packedFile(read)],
+          ['server.js', packedFile(Buffer.from('server'))],
+        ]),
       }),
       uploadSource,
       writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
@@ -168,17 +181,21 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
   // the one the deploy read, whatever lower descriptor sits beside it.
   it('uploads when a lower descriptor sits beside the loopscale.yaml it read', async () => {
     const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['web'] });
-    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const read = Buffer.from('project: hello\n');
     const deps = createMockDeps({
       findLoopScaleYaml: jest.fn().mockReturnValue({
-        path: '/project/loopscale.yaml', fileName: 'loopscale.yaml',
+        path: '/project/loopscale.yaml', fileName: 'loopscale.yaml', bytes: read,
         content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
       }),
       findServicesJson: jest.fn().mockReturnValue(null),
-      selectSource: jest.fn().mockReturnValue(selectionOf(['loopzero.yaml', 'server.js'])),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['loopscale.yaml', 'loopzero.yaml', 'server.js'])),
       createSourceBundle: jest.fn().mockResolvedValue({
         path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
-        files: new Map([['loopzero.yaml', packed], ['server.js', packed]]),
+        files: new Map([
+          ['loopscale.yaml', packedFile(read)],
+          ['loopzero.yaml', packedFile(Buffer.from('project: lower\n'))],
+          ['server.js', packedFile(Buffer.from('server'))],
+        ]),
       }),
       uploadSource,
     });
