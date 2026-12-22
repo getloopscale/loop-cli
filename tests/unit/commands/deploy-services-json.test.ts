@@ -105,6 +105,35 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     expect(Buffer.isBuffer(uploadSource.mock.calls[0][1])).toBe(true);
   });
 
+  // The deploy found no manifest and built one; a manifest that appears where it
+  // looked before the pack would be in the archive while the upload sends the
+  // built one. The deploy refuses instead of uploading two different manifests.
+  it('refuses a services.json that appeared after it built the manifest', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn();
+    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml',
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['.loopzero/services.json', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        files: new Map([['.loopzero/services.json', packed], ['server.js', packed]]),
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('/project/.loopzero/services.json appeared while the deploy read it');
+  });
+
   it('says what the descriptor lacks when no manifest can be built from it', async () => {
     const writeErrorMessages: string[] = [];
     const uploadSource = jest.fn();

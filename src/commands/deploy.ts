@@ -8,7 +8,7 @@ import {
   MAX_SERVICES_JSON_BYTES,
 } from '../config/constants';
 import { normalizeApps } from '../adapters/app-unit';
-import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts } from '../adapters/services-json';
+import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts, servicesJsonCandidates } from '../adapters/services-json';
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
@@ -60,6 +60,8 @@ interface PrerequisiteResult {
 interface ManifestSource {
   path: string | null;
   bytes: Buffer;
+  /** For a manifest built from the descriptor: where discovery found none. */
+  absentAt: string[];
 }
 
 /** How often the build is read after the deploy stream ended early. */
@@ -240,10 +242,10 @@ export class DeployCommand {
         }
         throw err;
       }
-      manifest = { path: null, bytes: Buffer.from(JSON.stringify(built, null, 2)) };
+      manifest = { path: null, bytes: Buffer.from(JSON.stringify(built, null, 2)), absentAt: servicesJsonCandidates(root) };
     } else {
       try {
-        manifest = { path: servicesJsonResult.path, bytes: this.deps.readServicesJson(servicesJsonResult.path) };
+        manifest = { path: servicesJsonResult.path, bytes: this.deps.readServicesJson(servicesJsonResult.path), absentAt: [] };
       } catch (err) {
         return exitWithError(this.deps, opts, `Failed to read ${servicesJsonResult.path}. ${(err as Error).message}`, 1, 'SERVICES_JSON_UNREADABLE');
       }
@@ -433,6 +435,14 @@ export class DeployCommand {
       if (config.path !== null && packedDiffers(archive, root, config.path, config.bytes)) {
         return exitWithError(this.deps, opts,
           `${config.path} changed while the deploy read it. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
+    // A manifest that appeared where discovery found none would be packed
+    // beside the one built from the descriptor, which is what the upload sends.
+    for (const absent of manifest.absentAt) {
+      if (archive.files.has(path.relative(root, absent).split(path.sep).join('/'))) {
+        return exitWithError(this.deps, opts,
+          `${absent} appeared while the deploy read it, after the deploy built the manifest from the descriptor. Run the deploy again.`, 1, 'SOURCE_CHANGED');
       }
     }
     // 9b. The provenance describes the bytes packed, not the disk after the pack.
