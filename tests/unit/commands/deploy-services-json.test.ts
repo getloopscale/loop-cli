@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { DeployCommand } from '../../../src/commands/deploy';
 import type { DeployDeps } from '../../../src/commands/deploy-types';
+import { ApiError } from '../../../src/api/client';
 import type { SourceSelection } from '../../../src/adapters/source-tree';
 
 /** A selection of files whose rules leave nothing else out. */
@@ -156,6 +157,23 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     const said = writeErrorMessages.join('\n');
     expect(said).toContain('/tmp/loopscale-source-x/source.tar.gz');
     expect(said).toContain('EBUSY');
+  });
+
+  it('starts no build when the API predates source archives', async () => {
+    const writeErrorMessages: string[] = [];
+    const submitBuild = jest.fn();
+    const deps = createMockDeps({
+      uploadSource: jest.fn().mockRejectedValue(new ApiError(
+        'The LoopScale API at http://api.test does not take source archives yet', 1, 200, 'API_INCOMPATIBLE')),
+      submitBuild,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(submitBuild).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('does not take source archives yet');
   });
 
   it('says what the descriptor lacks when no manifest can be built from it', async () => {

@@ -78,7 +78,7 @@ describe('uploadSource', () => {
   describe('provenance', () => {
     async function sentParts(provenance: { commit: string | null; treeModified: boolean }): Promise<[string, string][]> {
       const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'ch-abc', apps: ['api'] })
+        jsonResponse(200, { commit_sha: 'ch-abc', apps: ['api'], source_digest: 'd'.repeat(64), source_size: 10 })
       );
       await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, provenance);
       const body = (fetchSpy.mock.calls[0][1] as RequestInit).body as FormData;
@@ -106,7 +106,7 @@ describe('uploadSource', () => {
   describe('F-01: timeout when API unreachable', () => {
     it('should pass AbortSignal.timeout to fetch', async () => {
       const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api'] })
+        jsonResponse(200, { commit_sha: 'abc123', apps: ['api'], source_digest: 'd'.repeat(64), source_size: 10 })
       );
 
       await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
@@ -287,14 +287,36 @@ describe('uploadSource', () => {
   describe('success path', () => {
     it('should return parsed response on success', async () => {
       jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api', 'web'] })
+        jsonResponse(200, { commit_sha: 'abc123', apps: ['api', 'web'], source_digest: 'd'.repeat(64), source_size: 10 })
       );
 
       const result = await uploadSource(
         'http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT
       );
 
-      expect(result).toEqual({ commit_sha: 'abc123', apps: ['api', 'web'] });
+      expect(result).toEqual({ commit_sha: 'abc123', apps: ['api', 'web'], source_digest: 'd'.repeat(64), source_size: 10 });
+    });
+  });
+
+  // An API from before tar archives stores the upload its own way: it caps it
+  // at 64 MiB and rebuilds it as a git commit, which can drop files a
+  // .loopscaleignore re-included. It answers without the digest and size of a
+  // stored archive, and the deploy stops there, before any build starts.
+  describe('an API that predates source archives', () => {
+    it.each([
+      ['no digest and no size', { commit_sha: 'abc123', apps: ['api'] }],
+      ['a digest that is not sha256', { commit_sha: 'abc123', apps: ['api'], source_digest: 'abc', source_size: 10 }],
+      ['no size', { commit_sha: 'abc123', apps: ['api'], source_digest: 'd'.repeat(64) }],
+    ])('is refused when its answer has %s', async (_case, body) => {
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, body));
+
+      const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
+
+      await expect(refused).rejects.toBeInstanceOf(ApiError);
+      await expect(refused).rejects.toMatchObject({
+        code: 'API_INCOMPATIBLE',
+        message: expect.stringContaining('http://localhost:3001'),
+      });
     });
   });
 

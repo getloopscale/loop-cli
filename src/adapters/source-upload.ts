@@ -136,5 +136,20 @@ export async function uploadSource(
     throw ApiError.fromHttpStatus(resp.status, serverMessage, serverCode, upgradeUrl);
   }
 
-  return resp.json() as Promise<UploadResult>;
+  const result = (await resp.json()) as UploadResult;
+  // An API from before source archives answers without the digest and size of
+  // the archive it stored: it caps uploads at 64 MiB and rebuilds them as a git
+  // commit, which can drop files a .loopscaleignore re-included. Stop before a
+  // build starts from a tree other than the one packed here.
+  if (typeof result.source_digest !== 'string' || !/^[0-9a-f]{64}$/.test(result.source_digest) ||
+      typeof result.source_size !== 'number') {
+    throw new ApiError(
+      `The LoopScale API at ${baseURL} does not take source archives yet: it did not confirm the archive it stored, ` +
+        'so no build was started. Update the platform, or deploy with a CLI older than this one.',
+      1,
+      resp.status,
+      'API_INCOMPATIBLE',
+    );
+  }
+  return result;
 }

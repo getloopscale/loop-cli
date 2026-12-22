@@ -12,6 +12,10 @@ export interface UploadResult {
   source_commit?: string;
   /** Whether the source differed from that commit. */
   source_tree_modified?: boolean;
+  /** The sha256 of the archive the platform stored; an API that answers without it predates source archives. */
+  source_digest?: string;
+  /** The size in bytes of that archive. */
+  source_size?: number;
 }
 
 // B15 (MEET-2026-04-23-059): scaling config sent to API.
