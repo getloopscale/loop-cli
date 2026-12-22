@@ -847,6 +847,31 @@ describe('the limits of an archive', () => {
     await expect(refused).rejects.toMatchObject({ code: 'BUNDLE_TOO_LARGE' });
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
+
+  // The platform's canonical archive also names each directory a file sits in,
+  // and counts it against the same limit: two files in one directory are three
+  // entries there.
+  it('counts the directories the files sit in against the entry limit', async () => {
+    fs.mkdirSync(path.join(project, 'src'));
+    fs.writeFileSync(path.join(project, 'src', 'a.js'), 'a');
+    const one = await createSourceArchive(project, ['src/a.js'], tmp, limits);
+    one.dispose();
+
+    fs.writeFileSync(path.join(project, 'src', 'b.js'), 'b');
+    const refused = createSourceArchive(project, ['src/a.js', 'src/b.js'], tmp, limits);
+
+    await expect(refused).rejects.toMatchObject({ code: 'BUNDLE_TOO_LARGE' });
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it('counts every ancestor directory of a nested file', async () => {
+    fs.mkdirSync(path.join(project, 'src', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'src', 'lib', 'a.js'), 'a');
+
+    const refused = createSourceArchive(project, ['src/lib/a.js'], tmp, limits);
+
+    await expect(refused).rejects.toMatchObject({ code: 'BUNDLE_TOO_LARGE' });
+  });
 });
 
 describe('packedDiffers', () => {

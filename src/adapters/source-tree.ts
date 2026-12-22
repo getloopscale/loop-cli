@@ -431,6 +431,9 @@ async function packInto(archive: string, root: string, files: string[]): Promise
  */
 async function packedFiles(archive: string, limits: SourceTreeLimits): Promise<Map<string, PackedFile>> {
   const files = new Map<string, PackedFile>();
+  // The directories the files sit in: the platform's canonical archive names
+  // each one, and counts it against the same entry limit as the files.
+  const directories = new Set<string>();
   let total = 0;
   await tar.t({
     file: archive,
@@ -446,8 +449,11 @@ async function packedFiles(archive: string, limits: SourceTreeLimits): Promise<M
       }
       const size = entry.size ?? 0;
       total += size;
-      if (files.size + 1 > limits.entries) {
-        throw new SourceArchiveError(`The source has more than ${limits.entries} files, the most the platform accepts.`, 'BUNDLE_TOO_LARGE');
+      for (let dir = path.posix.dirname(name); dir !== '.' && !directories.has(dir); dir = path.posix.dirname(dir)) {
+        directories.add(dir);
+      }
+      if (files.size + 1 + directories.size > limits.entries) {
+        throw new SourceArchiveError(`The source has more than ${limits.entries} files and directories, the most the platform accepts.`, 'BUNDLE_TOO_LARGE');
       }
       if (size > limits.fileBytes) {
         throw new SourceArchiveError(`${name} is ${size} bytes, more than the ${limits.fileBytes} the platform accepts for one file.`, 'BUNDLE_TOO_LARGE');
