@@ -33,6 +33,15 @@ describe('descriptor lookup', () => {
     expect(result?.path).toBe(path.join(root, name));
   });
 
+  // A deploy compares the descriptor it planned from with the one it packed.
+  it('returns the bytes it parsed, valid or not', () => {
+    fs.writeFileSync(path.join(root, 'loopscale.yaml'), descriptor('hello'));
+    expect(findLoopScaleYaml(root, root)?.bytes?.toString('utf-8')).toBe(descriptor('hello'));
+
+    fs.writeFileSync(path.join(root, 'loopscale.yaml'), 'project: [unclosed');
+    expect(findLoopScaleYaml(root, root)?.bytes?.toString('utf-8')).toBe('project: [unclosed');
+  });
+
   it('prefers loopscale.yaml over loopzero.yaml', () => {
     fs.writeFileSync(path.join(root, 'loopzero.yaml'), descriptor('from-loopzero'));
     expect(findLoopScaleYaml(root, root)?.content.project).toBe('from-loopzero');

@@ -5,11 +5,10 @@ import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { ApiError } from '../api/client';
 import { UPLOAD_TIMEOUT_MS } from '../config/constants';
+import type { UploadResult } from '../commands/deploy-types';
+import type { SourceProvenance } from './source-tree';
 
-export interface UploadResult {
-  commit_sha: string;
-  apps: string[];
-}
+export type { UploadResult } from '../commands/deploy-types';
 
 /**
  * Create a Blob from a file by reading it into memory.
@@ -29,30 +28,33 @@ async function fileBlob(filePath: string, contentType: string): Promise<Blob> {
 }
 
 /**
- * Plan B v3.1 T-B.3 (2026-06-05) — `loopscaleYamlPath` parameter renamed to
- * `servicesJsonPath`; multipart form field `loopscale_yaml` renamed to
- * `services_json` per ADR D4. Caller passes the path to the
- * `.loopscale/services.json` emitted by `loopzero build` (Plan A v2.2 thin
- * adapter). API-side payload inspection (per blueprint v2 D8) keeps
- * legacy `loopscale_yaml` field rejected with actionable E-009 error during
- * the transition window.
+ * Uploads a source archive with its services.json. The caller passes the
+ * manifest's bytes, read once by the deploy, so the manifest sent is the one
+ * the deploy derived its apps from; the form field is `services_json`. The
+ * API refuses the legacy `loopscale_yaml` field with an actionable E-009 error.
  */
 export async function uploadSource(
   baseURL: string,
   token: string | null,
   bundlePath: string,
-  servicesJsonPath: string,
+  servicesJson: Buffer,
+  provenance: SourceProvenance,
 ): Promise<UploadResult> {
   // Plan v1.2 EC-5 (multipart field order): services_json MUST be appended
   // BEFORE bundle. Node's fetch + FormData preserves insertion order; the
   // API parses via ParseMultipartForm which is technically order-agnostic
   // but downstream debuggers + ADR D9 wire spec rely on this convention.
-  const servicesJsonContent = await fsPromises.readFile(servicesJsonPath, 'utf-8');
-  const jsonBlob = new Blob([servicesJsonContent], { type: 'application/json' });
+  // The bytes the deploy read once and derived its apps from.
+  const jsonBlob = new Blob([new Uint8Array(servicesJson)], { type: 'application/json' });
   const bundleBlob = await fileBlob(bundlePath, 'application/octet-stream');
 
   const formData = new FormData();
   formData.append('services_json', jsonBlob, 'services.json');
+  // Provenance only: the platform names the source by the archive's content.
+  if (provenance.commit !== null) {
+    formData.append('source_commit', provenance.commit);
+    formData.append('source_tree_modified', String(provenance.treeModified));
+  }
   formData.append('bundle', bundleBlob, path.basename(bundlePath));
 
   const headers: Record<string, string> = {};
@@ -134,5 +136,39 @@ export async function uploadSource(
     throw ApiError.fromHttpStatus(resp.status, serverMessage, serverCode, upgradeUrl);
   }
 
-  return resp.json() as Promise<UploadResult>;
+  const answer: unknown = await resp.json();
+  // Anything but an object describes no archive: read as one with no fields,
+  // it is refused below as an incompatible API.
+  const result: Partial<UploadResult> =
+    typeof answer === 'object' && answer !== null && !Array.isArray(answer) ? answer : {};
+  // An API from before source archives answers without the digest and size of
+  // the archive it stored: it caps uploads at 64 MiB and rebuilds them as a git
+  // commit, which can drop files a .loopscaleignore re-included. Stop before a
+  // build starts from a tree other than the one packed here.
+  if (typeof result.source_digest !== 'string' || !/^[0-9a-f]{64}$/.test(result.source_digest) ||
+      result.source_size === undefined) {
+    throw new ApiError(
+      `The LoopScale API at ${baseURL} does not take source archives yet: it did not confirm the archive it stored, ` +
+        'so no build was started. Update the platform, or deploy with a CLI older than this one.',
+      1,
+      resp.status,
+      'API_INCOMPATIBLE',
+    );
+  }
+  // The reference a deploy names is ch-<digest> of the stored archive, and the
+  // size a count of its bytes. The digest is not compared with the archive
+  // packed here: the platform stores the archive it rewrites in canonical form.
+  if (result.commit_sha !== `ch-${result.source_digest}` ||
+      typeof result.source_size !== 'number' || !Number.isSafeInteger(result.source_size) || result.source_size <= 0 ||
+      !Array.isArray(result.apps) || !result.apps.every((app: unknown) => typeof app === 'string')) {
+    throw new ApiError(
+      `The LoopScale API at ${baseURL} answered the upload with a reference (${String(result.commit_sha)}), ` +
+        `size (${String(result.source_size)}) or app list that does not describe the archive it stored ` +
+        `(sha256 ${result.source_digest}), so no build was started. Report it to the platform's operators.`,
+      1,
+      resp.status,
+      'API_INCOMPATIBLE',
+    );
+  }
+  return { ...result, commit_sha: result.commit_sha, apps: result.apps, source_digest: result.source_digest, source_size: result.source_size };
 }

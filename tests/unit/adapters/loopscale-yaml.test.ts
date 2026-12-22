@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
-import { parseLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
+import { descriptorsAbove, parseLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
 
 describe('parseLoopScaleYaml', () => {
   it('should parse project name', () => {
@@ -363,5 +363,22 @@ describe('parseLoopScaleYaml', () => {
   it('leaves the healthcheck out when the app declares none', () => {
     const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n');
     expect(result.apps.web).not.toHaveProperty('healthcheck');
+  });
+});
+
+// The push deploy reads the first of DESCRIPTOR_FILE_NAMES the archive holds. A deploy
+// that found a lower one records where the higher ones were absent, and refuses an
+// archive that holds one of them: the platform would read that one, not the one planned.
+describe('descriptorsAbove', () => {
+  it('names the descriptors read before loopzero.yaml in its directory', () => {
+    expect(descriptorsAbove('/project/loopzero.yaml')).toEqual(['/project/loopscale.yaml']);
+  });
+
+  it('names none above loopscale.yaml', () => {
+    expect(descriptorsAbove('/project/loopscale.yaml')).toEqual([]);
+  });
+
+  it('refuses a path that is not a descriptor', () => {
+    expect(() => descriptorsAbove('/project/app.yaml')).toThrow('app.yaml');
   });
 });

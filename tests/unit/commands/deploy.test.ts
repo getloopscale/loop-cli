@@ -1,19 +1,36 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { DeployCommand, DeployDeps } from '../../../src/commands/deploy';
 import { ApiError } from '../../../src/api/client';
+import { SourceArchiveError, type SourceArchive, type SourceSelection } from '../../../src/adapters/source-tree';
+
+/** A selection of files whose rules leave nothing else out. */
+function selectionOf(files: string[]): SourceSelection {
+  return { files, excludes: () => false };
+}
 
 interface SSEEvent {
   type: string;
   data: Record<string, unknown>;
 }
 
+/** The services.json the mocks read. */
+const MANIFEST = Buffer.from(JSON.stringify({
+  version: 2,
+  services: [{ name: 'api', runtime: 'node' }, { name: 'web', runtime: 'node' }],
+}));
+
+/** A packed source that only records its removal. */
+function fakeArchive(archivePath = '/tmp/bundle.bundle', size = 1024): SourceArchive & { dispose: jest.Mock } {
+  return { path: archivePath, size, files: new Map(), dispose: jest.fn() };
+}
+
 function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
   return {
     getToken: jest.fn().mockReturnValue('ghp_test123'),
-    hasUncommittedChanges: jest.fn().mockReturnValue(false),
     findLoopScaleYaml: jest.fn().mockReturnValue({
       path: '/project/loopscale.yaml',
       content: {
@@ -26,10 +43,11 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     }),
     // Plan v1.1 T1.2 — services.json discovery for upload payload.
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
-    hasGitRepo: jest.fn().mockReturnValue(true),
+    readServicesJson: jest.fn().mockReturnValue(MANIFEST),
     hasLockfile: jest.fn().mockReturnValue(true),
-    getSourceIdentifier: jest.fn().mockReturnValue('abc1234'),
-    createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
+    selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
+    getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
+    createSourceBundle: jest.fn().mockResolvedValue(fakeArchive()),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api', 'web'] }),
     submitBuild: jest.fn().mockResolvedValue({
       build_id: 'build-deadbeef',
@@ -54,7 +72,6 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       }
     ),
     getSecrets: jest.fn().mockResolvedValue([]),
-    cleanupFile: jest.fn(),
     generateIdempotencyKey: jest.fn().mockReturnValue('uuid-key-1234'),
     writeTo: jest.fn(),
     writeError: jest.fn(),
@@ -73,9 +90,9 @@ describe('DeployCommand', () => {
 
       expect(deps.getToken).toHaveBeenCalled();
       expect(deps.findLoopScaleYaml).toHaveBeenCalled();
-      expect(deps.hasGitRepo).toHaveBeenCalled();
-      expect(deps.getSourceIdentifier).toHaveBeenCalled();
-      expect(deps.createSourceBundle).toHaveBeenCalled();
+      expect(deps.selectSource).toHaveBeenCalledWith('/project');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, expect.objectContaining({ path: '/tmp/bundle.bundle' }));
+      expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.uploadSource).toHaveBeenCalled();
       expect(deps.submitBuild).toHaveBeenCalled();
       expect(deps.connectSSE).toHaveBeenCalled();
@@ -138,13 +155,130 @@ describe('DeployCommand', () => {
       );
     });
 
-    it('should cleanup temp bundle file after upload', async () => {
-      const deps = createMockDeps();
+    it('removes the archive after the upload', async () => {
+      const archive = fakeArchive();
+      const deps = createMockDeps({ createSourceBundle: jest.fn().mockResolvedValue(archive) });
       const cmd = new DeployCommand(deps);
 
       await cmd.execute({});
 
-      expect(deps.cleanupFile).toHaveBeenCalledWith('/tmp/bundle.bundle');
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+      expect(archive.dispose.mock.invocationCallOrder[0]).toBeGreaterThan((deps.uploadSource as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('refuses an archive past the upload limit before it is sent', async () => {
+      const archive = fakeArchive('/tmp/bundle.bundle', 500 * 1024 * 1024 + 1);
+      const deps = createMockDeps({ createSourceBundle: jest.fn().mockResolvedValue(archive) });
+
+      const code = await new DeployCommand(deps).execute({ json: true });
+
+      expect(code).toBe(1);
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"BUNDLE_TOO_LARGE"'));
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the descriptor and the manifest, read once', () => {
+      const blob = (bytes: Buffer): { sha1: string; sha256: string; executable: boolean } => ({
+        sha1: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+        sha256: createHash('sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+        executable: false,
+      });
+      const DESCRIPTOR = Buffer.from('project: my-saas\n');
+      const descriptorMock = (): jest.Mock => jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml',
+        bytes: DESCRIPTOR,
+        content: { project: 'my-saas', apps: { api: { path: 'apps/api', framework: 'express', type: 'server', port: 3000 } } },
+      });
+      const holding = (files: Record<string, Buffer>): SourceArchive & { dispose: jest.Mock } => ({
+        ...fakeArchive(),
+        files: new Map(Object.entries(files).map(([name, bytes]) => [name, blob(bytes)])),
+      });
+
+      it('uploads when the archive holds the bytes the deploy read', async () => {
+        const deps = createMockDeps({
+          findLoopScaleYaml: descriptorMock(),
+          createSourceBundle: jest.fn().mockResolvedValue(holding({ 'loopscale.yaml': DESCRIPTOR, '.loopscale/services.json': MANIFEST })),
+        });
+
+        expect(await new DeployCommand(deps).execute({ json: true })).toBe(0);
+        expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, expect.anything());
+        expect(deps.readServicesJson).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['the descriptor', { 'loopscale.yaml': Buffer.from('project: edited\n') }, 'loopscale.yaml'],
+        ['the manifest', { 'loopscale.yaml': DESCRIPTOR, '.loopscale/services.json': Buffer.from('{"edited":true}') }, 'services.json'],
+      ])('stops when the archive holds %s with other bytes than the deploy read', async (_which, files, named) => {
+        const archive = holding(files);
+        const deps = createMockDeps({ findLoopScaleYaml: descriptorMock(), createSourceBundle: jest.fn().mockResolvedValue(archive) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining(named));
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SOURCE_CHANGED"'));
+        expect(deps.uploadSource).not.toHaveBeenCalled();
+        expect(archive.dispose).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not compare a manifest outside the project, which the archive does not hold', async () => {
+        const deps = createMockDeps({
+          findLoopScaleYaml: descriptorMock(),
+          findServicesJson: jest.fn().mockReturnValue({ path: '/elsewhere/services.json' }),
+          createSourceBundle: jest.fn().mockResolvedValue(holding({ 'loopscale.yaml': DESCRIPTOR, 'services.json': Buffer.from('other') })),
+        });
+
+        expect(await new DeployCommand(deps).execute({ json: true })).toBe(0);
+        expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, expect.anything());
+      });
+
+      it('refuses a manifest past the platform limit before the pack', async () => {
+        const deps = createMockDeps({ readServicesJson: jest.fn().mockReturnValue(Buffer.alloc(256 * 1024 + 1, 0x20)) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SERVICES_JSON_TOO_LARGE"'));
+        expect(deps.createSourceBundle).not.toHaveBeenCalled();
+      });
+
+      it('fails when the manifest cannot be read', async () => {
+        const deps = createMockDeps({ readServicesJson: jest.fn().mockImplementation(() => { throw new Error('EACCES: permission denied'); }) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SERVICES_JSON_UNREADABLE"'));
+        expect(deps.createSourceBundle).not.toHaveBeenCalled();
+      });
+    });
+
+    it('exits with the code of a refused pack', async () => {
+      const deps = createMockDeps({
+        createSourceBundle: jest.fn().mockRejectedValue(new SourceArchiveError('b.js was packed as a SymbolicLink', 'SOURCE_CHANGED')),
+      });
+
+      const code = await new DeployCommand(deps).execute({ json: true });
+
+      expect(code).toBe(1);
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SOURCE_CHANGED"'));
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+    });
+
+    it('removes the archive when a step after the pack throws', async () => {
+      const archive = fakeArchive();
+      const deps = createMockDeps({
+        createSourceBundle: jest.fn().mockResolvedValue(archive),
+        writeTo: jest.fn().mockImplementation((line: string) => {
+          if (line.startsWith('Deploying ')) throw new Error('stdout closed');
+        }),
+      });
+
+      await expect(new DeployCommand(deps).execute({})).rejects.toThrow('stdout closed');
+
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+      expect(deps.uploadSource).not.toHaveBeenCalled();
     });
 
     it('should display worker apps without URL as deployed', async () => {
@@ -268,7 +402,7 @@ describe('DeployCommand', () => {
       await cmd.execute({});
 
       expect(deps.findLoopScaleYaml).not.toHaveBeenCalled();
-      expect(deps.hasGitRepo).not.toHaveBeenCalled();
+      expect(deps.selectSource).not.toHaveBeenCalled();
       expect(deps.createSourceBundle).not.toHaveBeenCalled();
     });
 
@@ -285,7 +419,7 @@ describe('DeployCommand', () => {
       expect(errOutput).toContain('Not authenticated');
       expect(errOutput).toContain('loopscale login');
       expect(deps.findLoopScaleYaml).not.toHaveBeenCalled();
-      expect(deps.hasGitRepo).not.toHaveBeenCalled();
+      expect(deps.selectSource).not.toHaveBeenCalled();
     });
 
     it('should exit 4 when token is undefined', async () => {
@@ -475,16 +609,16 @@ describe('DeployCommand', () => {
   });
 
   describe('no .git', () => {
-    it('should succeed without git repository (uses content hash)', async () => {
+    it('should succeed without git repository', async () => {
       const deps = createMockDeps({
-        hasGitRepo: jest.fn().mockReturnValue(false),
+        getSourceProvenance: jest.fn().mockReturnValue({ commit: null, treeModified: false }),
       });
       const cmd = new DeployCommand(deps);
 
       const exitCode = await cmd.execute({ wait: false });
 
-      // Deploy should succeed — content hash used instead of git commit
       expect(exitCode).toBe(0);
+      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, { commit: null, treeModified: false });
     });
   });
 
@@ -526,7 +660,7 @@ describe('DeployCommand', () => {
       const cmd3 = new DeployCommand(deps3);
       await cmd3.execute({});
 
-      const deps4 = createMockDeps({ hasGitRepo: jest.fn().mockReturnValue(false) });
+      const deps4 = createMockDeps({ getSourceProvenance: jest.fn().mockReturnValue({ commit: null, treeModified: false }) });
       const cmd4 = new DeployCommand(deps4);
       await cmd4.execute({});
 
@@ -1229,58 +1363,103 @@ describe('DeployCommand', () => {
     });
   });
 
-  describe('uncommitted changes warning (F-06)', () => {
-    it('should warn when there are uncommitted changes', async () => {
-      const deps = createMockDeps({
-        hasUncommittedChanges: jest.fn().mockReturnValue(true),
-      });
-      const cmd = new DeployCommand(deps);
+  // What is uploaded is the tree on disk under the descriptor, not a commit: the
+  // command says so, names the commit only as where the tree came from, and shows
+  // the reference the platform keeps the source under.
+  describe('what the deploy says it uploads', () => {
+    const MODIFIED = { commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: true };
 
-      const exitCode = await cmd.execute({});
+    function output(deps: DeployDeps): string {
+      return (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
+    }
 
-      expect(exitCode).toBe(0);
-      const output = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
-      expect(output).toContain('uncommitted changes');
-      expect(output).toContain('Only committed code will be deployed');
-    });
-
-    it('should not warn when there are no uncommitted changes', async () => {
-      const deps = createMockDeps({
-        hasUncommittedChanges: jest.fn().mockReturnValue(false),
-      });
-      const cmd = new DeployCommand(deps);
-
-      await cmd.execute({});
-
-      const output = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
-      expect(output).not.toContain('uncommitted changes');
-    });
-
-    it('should not show warning in JSON mode', async () => {
-      const deps = createMockDeps({
-        hasUncommittedChanges: jest.fn().mockReturnValue(true),
-      });
-      const cmd = new DeployCommand(deps);
-
-      await cmd.execute({ json: true });
-
-      const output = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
-      // JSON output should only contain the deploy result JSON, not the warning text
-      expect(output).not.toContain('uncommitted changes');
-    });
-
-    it('should still deploy successfully even with uncommitted changes', async () => {
-      const deps = createMockDeps({
-        hasUncommittedChanges: jest.fn().mockReturnValue(true),
-      });
-      const cmd = new DeployCommand(deps);
-
-      const exitCode = await cmd.execute({});
+    it('says local changes and untracked files are included, and never that only committed code is', async () => {
+      const deps = createMockDeps({ getSourceProvenance: jest.fn().mockReturnValue(MODIFIED) });
+      const exitCode = await new DeployCommand(deps).execute({});
 
       expect(exitCode).toBe(0);
-      expect(deps.createSourceBundle).toHaveBeenCalled();
-      expect(deps.uploadSource).toHaveBeenCalled();
-      expect(deps.submitBuild).toHaveBeenCalled();
+      expect(output(deps)).toContain('Deploying 2 files from /project, as they are on disk: local changes and untracked files are included');
+      expect(output(deps)).toContain('Taken from git commit abc1234abc12, with local changes.');
+      expect(output(deps)).not.toContain('Only committed code');
+      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, MODIFIED);
+    });
+
+    // The selection follows the repository's ignore files, not the user's own git
+    // configuration: the command names the rules that decide, and the provenance it
+    // reports is computed over that same selection.
+    it('names the rules that decide what is uploaded', async () => {
+      const deps = createMockDeps();
+      await new DeployCommand(deps).execute({});
+
+      expect(output(deps)).toContain(
+        'Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.',
+      );
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, expect.objectContaining({ path: '/tmp/bundle.bundle' }));
+    });
+
+    // The provenance reads the archive, so it runs on the packed bytes; when it
+    // fails the archive is removed and nothing is uploaded.
+    it('computes the provenance of the packed archive and removes the archive when that fails', async () => {
+      const archive = fakeArchive();
+      const createSourceBundle = jest.fn().mockResolvedValue(archive);
+      const getSourceProvenance = jest.fn().mockRejectedValue(new Error('fatal: bad object'));
+      const deps = createMockDeps({ createSourceBundle, getSourceProvenance });
+      const exitCode = await new DeployCommand(deps).execute({});
+
+      expect(exitCode).toBe(1);
+      expect(createSourceBundle.mock.invocationCallOrder[0]).toBeLessThan(getSourceProvenance.mock.invocationCallOrder[0]);
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+      expect((deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n')).toContain('fatal: bad object');
+    });
+
+    it('shows the reference the platform answered as the source', async () => {
+      const deps = createMockDeps({
+        uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'ch-' + 'd'.repeat(64), apps: ['api', 'web'] }),
+      });
+      await new DeployCommand(deps).execute({});
+
+      expect(output(deps)).toContain('Uploaded source ch-' + 'd'.repeat(64));
+      expect((deps.submitBuild as jest.Mock).mock.calls[0][0].commitSha).toBe('ch-' + 'd'.repeat(64));
+    });
+
+    it('warns about sensitive files among the files it packs', async () => {
+      const deps = createMockDeps({ selectSource: jest.fn().mockReturnValue(selectionOf(['index.js', 'certs/server.pem'])) });
+      await new DeployCommand(deps).execute({});
+
+      expect(output(deps)).toContain('Warning: Potentially sensitive files detected: certs/server.pem');
+      expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['index.js', 'certs/server.pem']);
+    });
+
+    it('uploads from the directory of the descriptor, wherever it was found', async () => {
+      const deps = createMockDeps({
+        findLoopScaleYaml: jest.fn().mockReturnValue({
+          path: '/work/monorepo/shop/loopscale.yaml',
+          content: { project: 'shop', apps: { api: { path: '.', framework: 'express', type: 'server', port: 3000 } } },
+        }),
+      });
+      await new DeployCommand(deps).execute({});
+
+      expect(deps.findServicesJson).toHaveBeenCalledWith('/work/monorepo/shop', undefined);
+      expect(deps.hasLockfile).toHaveBeenCalledWith('/work/monorepo/shop');
+      expect(deps.selectSource).toHaveBeenCalledWith('/work/monorepo/shop');
+      expect(deps.createSourceBundle).toHaveBeenCalledWith('/work/monorepo/shop', ['package.json', 'src/index.js']);
+    });
+
+    it('says nothing but the JSON result in JSON mode', async () => {
+      const deps = createMockDeps({ getSourceProvenance: jest.fn().mockReturnValue(MODIFIED) });
+      await new DeployCommand(deps).execute({ json: true });
+
+      expect(output(deps)).not.toContain('Deploying');
+      expect(output(deps)).not.toContain('Uploaded source');
+    });
+
+    it('refuses a project with no file to upload', async () => {
+      const deps = createMockDeps({ selectSource: jest.fn().mockReturnValue(selectionOf([])) });
+      const exitCode = await new DeployCommand(deps).execute({});
+
+      expect(exitCode).toBe(1);
+      expect(deps.createSourceBundle).not.toHaveBeenCalled();
     });
   });
 
@@ -1335,9 +1514,9 @@ describe('DeployCommand', () => {
       expect(deps.writeError).not.toHaveBeenCalled();
     });
 
-    it('should succeed without .git repo (uses content hash)', async () => {
+    it('should succeed without .git repo', async () => {
       const deps = createMockDeps({
-        hasGitRepo: jest.fn().mockReturnValue(false),
+        getSourceProvenance: jest.fn().mockReturnValue({ commit: null, treeModified: false }),
       });
       const cmd = new DeployCommand(deps);
 
@@ -1360,6 +1539,25 @@ describe('DeployCommand', () => {
       const parsed = JSON.parse(output);
       expect(parsed).toEqual({ code: 'MISSING_CONFIG', error: 'No loopscale.yaml found. Run: loopscale init', exit_code: 1 });
       expect(deps.writeError).not.toHaveBeenCalled();
+    });
+
+    // Finding the descriptor reads the repository; a repository git cannot read
+    // is a failure to name the source, with its own code, not a timeout.
+    it('reports a repository it cannot read as SOURCE_ID_FAILED, exit code 1', async () => {
+      const deps = createMockDeps({
+        findLoopScaleYaml: jest.fn(() => { throw new Error('fatal: not a git repository: /work/gone/.git'); }),
+      });
+      const cmd = new DeployCommand(deps);
+
+      const exitCode = await cmd.execute({ json: true });
+
+      expect(exitCode).toBe(1);
+      const output = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('');
+      const parsed = JSON.parse(output);
+      expect(parsed.code).toBe('SOURCE_ID_FAILED');
+      expect(parsed.exit_code).toBe(1);
+      expect(parsed.error).toContain('not a git repository: /work/gone/.git');
+      expect(deps.createSourceBundle).not.toHaveBeenCalled();
     });
 
     it('should output JSON when --json and no apps in loopscale.yaml', async () => {

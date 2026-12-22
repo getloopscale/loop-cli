@@ -14,12 +14,14 @@ import { RollbackCommand, ROLLBACK_DEADLINE_MS } from '../commands/rollback';
 import { PromoteCommand } from '../commands/promote';
 import { CancelCommand } from '../commands/cancel';
 import { API_REQUEST_TIMEOUT_MS, DEPLOY_TIMEOUT_MS } from '../config/constants';
-import { hasGitRepo, hasUncommittedChanges, hasLockfile, getSourceIdentifier, getGitRoot, createSourceBundle, checkSensitiveFiles } from '../adapters/git';
+import { hasLockfile, getGitRoot } from '../adapters/git';
+import { createSourceArchive, findDeployDescriptor, getSourceProvenance, selectSource, type SourceProvenance } from '../adapters/source-tree';
 import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { findServicesJson } from '../adapters/services-json';
-import { cleanupFile } from '../adapters/source-bundle';
 import { uploadSource } from '../adapters/source-upload';
 import { CommandDeps } from './types';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export function registerDeployCommands(deps: CommandDeps): void {
   const { program, configStore, isCI, writeTo, writeError, getGlobalOpts, handleUnauthorized, withTimeout } = deps;
@@ -55,27 +57,22 @@ export function registerDeployCommands(deps: CommandDeps): void {
 
       const deployCmd = new DeployCommand({
         getToken: () => configStore.getToken(),
-        findLoopScaleYaml: () => {
-          const gitRoot = getGitRoot() ?? process.cwd();
-          return findLoopScaleYaml(process.cwd(), gitRoot);
-        },
-        // Plan v1.1 T1.2 — services.json discovery for upload payload.
-        // EC-4 absorbed: `--services-json <path>` override threaded via opts.
-        findServicesJson: (overridePath?: string) => {
-          const gitRoot = getGitRoot() ?? process.cwd();
-          return findServicesJson(process.cwd(), gitRoot, overridePath);
-        },
-        hasGitRepo,
-        hasUncommittedChanges,
+        // The descriptor's directory is the root of the deploy, wherever the command runs.
+        findLoopScaleYaml: () => findDeployDescriptor(process.cwd()),
+        // `--services-json <path>` is relative to where the command runs; the search
+        // starts at the root of the deploy.
+        findServicesJson: (root: string, overridePath?: string) =>
+          findServicesJson(root, root, overridePath ? path.resolve(process.cwd(), overridePath) : overridePath),
         hasLockfile,
-        getSourceIdentifier,
-        createSourceBundle,
-        checkSensitiveFiles,
-        uploadSource: (bundlePath: string, servicesJsonPath: string) =>
+        selectSource,
+        getSourceProvenance,
+        createSourceBundle: createSourceArchive,
+        readServicesJson: (filePath: string) => fs.readFileSync(filePath),
+        uploadSource: (bundlePath: string, servicesJson: Buffer, provenance: SourceProvenance) =>
           // configStore.getToken() honors the LOOPSCALE_TOKEN env var; the older
           // getConfig()?.token path silently ignored env-only auth (CI mode),
           // which broke `loopscale deploy` whenever no config file was written.
-          uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJsonPath),
+          uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJson, provenance),
         submitBuild: async (input) => {
           const headers: Record<string, string> = {
             'Idempotency-Key': input.idempotencyKey,
@@ -122,7 +119,6 @@ export function registerDeployCommands(deps: CommandDeps): void {
           );
           return result.secrets.map((s) => s.name);
         },
-        cleanupFile,
         getBuildStatus: async (buildId: string) => {
           const result = await apiClient.get<{ status: string; error_message?: string }>(
             `/api/v1/builds/${encodeURIComponent(buildId)}`
