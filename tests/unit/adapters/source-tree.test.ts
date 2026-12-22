@@ -869,3 +869,74 @@ describe('packedDiffers', () => {
     }
   });
 });
+
+// What git reports is read as git means it: names are not trimmed, a deploy root
+// under an ignored directory takes nothing back, a branch with no commit is told
+// from a HEAD that names a missing object, and an environment file is matched
+// whatever its name holds after the dot.
+describe('residual cases of reading the repository', () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-residual-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  function repoAt(dir: string): void {
+    fs.mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'test@test.com');
+    git(dir, 'config', 'user.name', 'Test');
+  }
+
+  it('reads a repository whose directory name ends in a space', async () => {
+    const repo = path.join(base, 'shop ');
+    repoAt(repo);
+    fs.writeFileSync(path.join(repo, 'loopscale.yaml'), 'project: shop\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'initial');
+
+    expect(findDeployDescriptor(repo)?.path).toBe(path.join(repo, 'loopscale.yaml'));
+    expect(selectSource(repo).files).toEqual(['loopscale.yaml']);
+    expect((await provenanceOf(repo)).treeModified).toBe(false);
+  });
+
+  it('takes nothing back under a deploy root that an ignore file above it excludes', () => {
+    const repo = path.join(base, 'repo');
+    repoAt(repo);
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'services/\n');
+    const root = path.join(repo, 'services', 'shop');
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'server.js'), 'x');
+    fs.writeFileSync(path.join(root, '.loopscaleignore'), '!server.js\n');
+
+    const selection = selectSource(root);
+
+    expect(selection.files).toEqual([]);
+    expect(selection.excludes('server.js')).toBe(true);
+  });
+
+  it('has no commit on a branch with none yet, and fails when HEAD names a missing object', async () => {
+    const repo = path.join(base, 'repo');
+    repoAt(repo);
+    fs.writeFileSync(path.join(repo, 'a.js'), 'a');
+    expect((await provenanceOf(repo)).commit).toBeNull();
+
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    fs.writeFileSync(path.join(repo, '.git', 'refs', 'heads', 'main'), `${'1'.repeat(40)}\n`);
+    await expect(provenanceOf(repo)).rejects.toThrow(/HEAD/);
+  });
+
+  it('leaves out an environment file whose name has a line break after the dot', () => {
+    const dir = path.join(base, 'plain');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'a.js'), 'a');
+    fs.writeFileSync(path.join(dir, '.env.\nproduction'), 'SECRET=1');
+
+    expect(selectSource(dir).files).toEqual(['a.js']);
+  });
+});

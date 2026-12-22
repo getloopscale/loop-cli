@@ -34,7 +34,7 @@ const DEFAULT_IGNORE_PATTERNS = [
  * the case of its name, the repository's core.ignorecase or a rule that
  * re-includes it. It holds the secrets a deploy sets through the platform.
  */
-const ENV_FILE = /^\.env(\..*)?$/i;
+const ENV_FILE = /^\.env(?:\.|$)/i;
 
 /** File names that suggest a credential, whatever their case. */
 const SENSITIVE_PATTERNS = [
@@ -105,8 +105,9 @@ interface Repository {
   exclude: string;
 }
 
+/** git's one-line answer without its line terminator: a name may end in spaces. */
 function gitIn(root: string, args: string[]): string {
-  return gitRaw(root, args).trim();
+  return gitRaw(root, args).replace(/\r?\n$/, '');
 }
 
 /** git's output as is, for -z output whose names may end in spaces. */
@@ -182,6 +183,12 @@ function under(prefix: string): (rel: string) => string {
  */
 class SourceRules {
   private readonly base: IgnoreLevel[];
+  /**
+   * Whether a directory above root, or root itself, is excluded by the rules
+   * above it. git does not look inside an excluded directory, so no rule under
+   * it takes a file back: nothing under root is uploaded.
+   */
+  readonly rootExcluded: boolean;
   private readonly ignorecase: boolean;
   private readonly byDir = new Map<string, IgnoreLevel[]>();
   /** Once the selection is made, no ignore file is read again. */
@@ -191,16 +198,28 @@ class SourceRules {
     const repo = repositoryOf(root);
     this.ignorecase = repo?.ignorecase ?? false;
     this.base = [];
+    let rootExcluded = false;
     if (repo) {
       const exclude = rulesIn(path.dirname(repo.exclude), [path.basename(repo.exclude)], this.ignorecase);
+      // The levels above root, each with the depth (from the top) of the directory that holds it.
+      const above: { rules: Ignore; depth: number }[] = exclude ? [{ rules: exclude, depth: 0 }] : [];
       if (exclude) this.base.push({ rules: exclude, pathOf: under(repo.fromTop) });
       // The .gitignore of every directory above root; root's own is read with the project's.
       const parts = repo.fromTop === '' ? [] : repo.fromTop.split('/');
       for (let i = 0; i < parts.length; i++) {
         const rules = rulesIn(path.join(repo.top, ...parts.slice(0, i)), ['.gitignore'], this.ignorecase);
-        if (rules) this.base.push({ rules, pathOf: under(parts.slice(i).join('/')) });
+        if (rules) {
+          this.base.push({ rules, pathOf: under(parts.slice(i).join('/')) });
+          above.push({ rules, depth: i });
+        }
+        // The directory at depth i + 1 on the way down to root (root itself last),
+        // read by every level above it as git reads it before it descends.
+        const dir = parts.slice(0, i + 1);
+        const levels = above.map((l) => ({ rules: l.rules, pathOf: () => dir.slice(l.depth).join('/') }));
+        if (matches(levels, '', true)) rootExcluded = true;
       }
     }
+    this.rootExcluded = rootExcluded;
     this.base.push({ rules: ignore({ ignorecase: this.ignorecase }).add(DEFAULT_IGNORE_PATTERNS), pathOf: (rel) => rel });
   }
 
@@ -226,6 +245,7 @@ class SourceRules {
 
   /** Whether rel, or a directory above it, is left out of the upload. */
   excluded(rel: string, isDir: boolean): boolean {
+    if (this.rootExcluded) return true;
     const parts = rel.split('/');
     for (let i = 0; i < parts.length; i++) {
       if (parts[i] === '.git' || ENV_FILE.test(parts[i])) return true;
@@ -282,7 +302,7 @@ export function selectSource(root: string): SourceSelection {
       else if (entry.isFile()) files.push(rel);
     }
   };
-  walk(root);
+  if (!rules.rootExcluded) walk(root);
   rules.freeze();
   return { files: files.sort(), excludes: (rel) => rules.excluded(rel, false) };
 }
@@ -517,9 +537,7 @@ function committedFiles(root: string, commit: string): Map<string, CommittedFile
  * commit and nothing to differ from.
  */
 export async function getSourceProvenance(root: string, selection: SourceSelection, archive: SourceArchive): Promise<SourceProvenance> {
-  // --verify -q exits 1, silently, when HEAD names no commit yet.
-  const commit = gitUnless(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'],
-    (err) => notARepository(err) || err.status === 1);
+  const commit = headCommit(root);
   if (commit === null) return { commit: null, treeModified: false };
   const format = objectFormatOf(root);
   const packed = new Map([...archive.files].map(([name, file]) => [name, { blob: file[format], executable: file.executable }]));
@@ -531,6 +549,23 @@ export async function getSourceProvenance(root: string, selection: SourceSelecti
     || packed.size !== new Set(selection.files).size
     || [...committed.keys()].some((f) => !packed.has(f) && !selection.excludes(f));
   return { commit, treeModified };
+}
+
+/**
+ * The commit HEAD names under root, or null outside a repository and on a
+ * branch with no commit yet. A HEAD that names something that is not a commit
+ * (a ref to a missing object, a detached HEAD gone bad) fails.
+ */
+function headCommit(root: string): string | null {
+  if (gitUnless(root, ['rev-parse', '--git-dir'], notARepository) === null) return null;
+  // --verify -q exits 1, silently, when HEAD does not resolve to a commit.
+  const commit = gitUnless(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], (err) => err.status === 1);
+  if (commit !== null) return commit;
+  // A branch with no commit yet: HEAD names a branch ref that does not exist.
+  // for-each-ref lists a ref that exists, even one whose object is missing.
+  const branch = gitUnless(root, ['symbolic-ref', '-q', 'HEAD'], (err) => err.status === 1);
+  if (branch !== null && gitIn(root, ['for-each-ref', '--format=%(refname)', branch]) === '') return null;
+  throw new Error(`HEAD ${branch === null ? '(detached)' : `(${branch})`} does not name a commit git can read. Run: git status`);
 }
 
 /**
