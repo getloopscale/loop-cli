@@ -449,6 +449,19 @@ async function packedFiles(archive: string, limits: SourceTreeLimits): Promise<M
   return files;
 }
 
+/**
+ * Whether the archive holds file, a path under root, with bytes other than
+ * bytes. A file the archive does not hold differs from nothing. bytes undefined
+ * means the caller has no bytes to compare, which differs from any file held.
+ */
+export function packedDiffers(archive: SourceArchive, root: string, file: string, bytes: Buffer | undefined): boolean {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  const packed = archive.files.get(rel);
+  if (packed === undefined) return false;
+  if (bytes === undefined) return true;
+  return crypto.createHash('sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== packed.sha256;
+}
+
 /** Fails unless the archive holds exactly the selected files. */
 function requireSelection(packed: Map<string, PackedFile>, files: string[]): void {
   const missing = files.filter((f) => !packed.has(f));

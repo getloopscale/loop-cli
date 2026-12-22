@@ -115,7 +115,10 @@ export interface DeployDeps {
   getSourceProvenance: (root: string, selection: SourceSelection, archive: SourceArchive) => Promise<SourceProvenance>;
   /** Packs the selected files of root as a tar.gz in a private temporary directory; the caller disposes of it. */
   createSourceBundle: (root: string, files: string[]) => Promise<SourceArchive>;
-  uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) => Promise<UploadResult>;
+  /** Reads a services.json file; the deploy reads it once. */
+  readServicesJson: (filePath: string) => Buffer;
+  /** Uploads the archive at bundlePath with the services.json bytes the deploy read. */
+  uploadSource: (bundlePath: string, servicesJson: Buffer, provenance: SourceProvenance) => Promise<UploadResult>;
   submitBuild: (input: SubmitBuildInput) => Promise<SubmitBuildResult>;
   connectSSE: (buildId: string, onEvent: (event: SSEEvent) => void) => SSEConnection;
   getSecrets: (project: string, environment: string) => Promise<string[]>;

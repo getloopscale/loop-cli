@@ -34,6 +34,8 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       },
     }),
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
+    // A file on disk is read as it is; the mocks' paths that are not on disk read as an empty manifest.
+    readServicesJson: jest.fn((p: string) => (fs.existsSync(p) ? fs.readFileSync(p) : Buffer.from('{}'))),
     hasLockfile: jest.fn().mockReturnValue(true),
     selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
@@ -60,22 +62,22 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
 }
 
 describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', () => {
-  it('passes the .loopscale/services.json path (NOT loopscale.yaml path) to uploadSource', async () => {
+  it('uploads the bytes of .loopscale/services.json (NOT loopscale.yaml), read once', async () => {
     const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['api'] });
     const deps = createMockDeps({ uploadSource });
     const cmd = new DeployCommand(deps);
     await cmd.execute({ env: 'production', json: true });
 
+    expect(deps.readServicesJson).toHaveBeenCalledWith('/project/.loopscale/services.json');
+    expect(deps.readServicesJson).not.toHaveBeenCalledWith(expect.stringContaining('loopscale.yaml'));
     expect(uploadSource).toHaveBeenCalled();
-    const args = uploadSource.mock.calls[0];
-    expect(args[1]).toBe('/project/.loopscale/services.json');
-    expect(args[1]).not.toContain('loopscale.yaml');
+    expect(uploadSource.mock.calls[0][1]).toBe((deps.readServicesJson as jest.Mock).mock.results[0].value);
   });
 
   it('builds the manifest from the descriptor when the project has no services.json', async () => {
     let uploaded: Record<string, unknown> | null = null;
-    const uploadSource = jest.fn().mockImplementation(async (_bundle: string, manifestPath: string) => {
-      uploaded = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    const uploadSource = jest.fn().mockImplementation(async (_bundle: string, manifest: Buffer) => {
+      uploaded = JSON.parse(manifest.toString('utf-8'));
       return { commit_sha: 'sha', apps: ['web'] };
     });
     const submitBuild = jest.fn().mockResolvedValue({ build_id: 'b1', deploy_id: 'd1', status: 'queued' });
@@ -99,9 +101,8 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     });
     const apps = submitBuild.mock.calls[0][0].apps;
     expect(apps[0]).toMatchObject({ name: 'web', runtime: 'node', start: 'node server.js' });
-    // The generated file does not outlive the deploy.
-    const manifestPath = uploadSource.mock.calls[0][1] as string;
-    expect(fs.existsSync(manifestPath)).toBe(false);
+    // The generated manifest is never written to disk.
+    expect(Buffer.isBuffer(uploadSource.mock.calls[0][1])).toBe(true);
   });
 
   it('says what the descriptor lacks when no manifest can be built from it', async () => {
@@ -167,6 +168,7 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
       selectSource: () => selectionOf([]),
       getSourceProvenance: async () => ({ commit: null, treeModified: false }),
       createSourceBundle: async () => ({ path: '/tmp/bundle', size: 1024, files: new Map(), dispose: () => undefined }),
+      readServicesJson: () => Buffer.from('{}'),
       uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
       connectSSE: () => ({ close: () => undefined }),
@@ -327,8 +329,8 @@ describe('deploy carries each app healthcheck into the build request', () => {
         content: { project: 'hello', apps: { web: { ...descriptorApps.web, healthcheck: '/ready' } } },
       }),
       findServicesJson: jest.fn().mockReturnValue(null),
-      uploadSource: jest.fn().mockImplementation(async (_bundle: string, manifestPath: string) => {
-        uploaded = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      uploadSource: jest.fn().mockImplementation(async (_bundle: string, manifest: Buffer) => {
+        uploaded = JSON.parse(manifest.toString('utf-8'));
         return { commit_sha: 'sha', apps: ['web'] };
       }),
       submitBuild,

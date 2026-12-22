@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { DeployCommand, DeployDeps } from '../../../src/commands/deploy';
 import { ApiError } from '../../../src/api/client';
@@ -15,6 +16,12 @@ interface SSEEvent {
   type: string;
   data: Record<string, unknown>;
 }
+
+/** The services.json the mocks read. */
+const MANIFEST = Buffer.from(JSON.stringify({
+  version: 2,
+  services: [{ name: 'api', runtime: 'node' }, { name: 'web', runtime: 'node' }],
+}));
 
 /** A packed source that only records its removal. */
 function fakeArchive(archivePath = '/tmp/bundle.bundle', size = 1024): SourceArchive & { dispose: jest.Mock } {
@@ -36,6 +43,7 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     }),
     // Plan v1.1 T1.2 — services.json discovery for upload payload.
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
+    readServicesJson: jest.fn().mockReturnValue(MANIFEST),
     hasLockfile: jest.fn().mockReturnValue(true),
     selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
@@ -168,6 +176,82 @@ describe('DeployCommand', () => {
       expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"BUNDLE_TOO_LARGE"'));
       expect(deps.uploadSource).not.toHaveBeenCalled();
       expect(archive.dispose).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the descriptor and the manifest, read once', () => {
+      const blob = (bytes: Buffer): { sha1: string; sha256: string; executable: boolean } => ({
+        sha1: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+        sha256: createHash('sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+        executable: false,
+      });
+      const DESCRIPTOR = Buffer.from('project: my-saas\n');
+      const descriptorMock = (): jest.Mock => jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml',
+        bytes: DESCRIPTOR,
+        content: { project: 'my-saas', apps: { api: { path: 'apps/api', framework: 'express', type: 'server', port: 3000 } } },
+      });
+      const holding = (files: Record<string, Buffer>): SourceArchive & { dispose: jest.Mock } => ({
+        ...fakeArchive(),
+        files: new Map(Object.entries(files).map(([name, bytes]) => [name, blob(bytes)])),
+      });
+
+      it('uploads when the archive holds the bytes the deploy read', async () => {
+        const deps = createMockDeps({
+          findLoopScaleYaml: descriptorMock(),
+          createSourceBundle: jest.fn().mockResolvedValue(holding({ 'loopscale.yaml': DESCRIPTOR, '.loopscale/services.json': MANIFEST })),
+        });
+
+        expect(await new DeployCommand(deps).execute({ json: true })).toBe(0);
+        expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, expect.anything());
+        expect(deps.readServicesJson).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['the descriptor', { 'loopscale.yaml': Buffer.from('project: edited\n') }, 'loopscale.yaml'],
+        ['the manifest', { 'loopscale.yaml': DESCRIPTOR, '.loopscale/services.json': Buffer.from('{"edited":true}') }, 'services.json'],
+      ])('stops when the archive holds %s with other bytes than the deploy read', async (_which, files, named) => {
+        const archive = holding(files);
+        const deps = createMockDeps({ findLoopScaleYaml: descriptorMock(), createSourceBundle: jest.fn().mockResolvedValue(archive) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining(named));
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SOURCE_CHANGED"'));
+        expect(deps.uploadSource).not.toHaveBeenCalled();
+        expect(archive.dispose).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not compare a manifest outside the project, which the archive does not hold', async () => {
+        const deps = createMockDeps({
+          findLoopScaleYaml: descriptorMock(),
+          findServicesJson: jest.fn().mockReturnValue({ path: '/elsewhere/services.json' }),
+          createSourceBundle: jest.fn().mockResolvedValue(holding({ 'loopscale.yaml': DESCRIPTOR, 'services.json': Buffer.from('other') })),
+        });
+
+        expect(await new DeployCommand(deps).execute({ json: true })).toBe(0);
+        expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, expect.anything());
+      });
+
+      it('refuses a manifest past the platform limit before the pack', async () => {
+        const deps = createMockDeps({ readServicesJson: jest.fn().mockReturnValue(Buffer.alloc(256 * 1024 + 1, 0x20)) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SERVICES_JSON_TOO_LARGE"'));
+        expect(deps.createSourceBundle).not.toHaveBeenCalled();
+      });
+
+      it('fails when the manifest cannot be read', async () => {
+        const deps = createMockDeps({ readServicesJson: jest.fn().mockImplementation(() => { throw new Error('EACCES: permission denied'); }) });
+
+        const code = await new DeployCommand(deps).execute({ json: true });
+
+        expect(code).toBe(1);
+        expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SERVICES_JSON_UNREADABLE"'));
+        expect(deps.createSourceBundle).not.toHaveBeenCalled();
+      });
     });
 
     it('exits with the code of a refused pack', async () => {
@@ -534,7 +618,7 @@ describe('DeployCommand', () => {
       const exitCode = await cmd.execute({ wait: false });
 
       expect(exitCode).toBe(0);
-      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', '/project/.loopscale/services.json', { commit: null, treeModified: false });
+      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, { commit: null, treeModified: false });
     });
   });
 
@@ -1297,7 +1381,7 @@ describe('DeployCommand', () => {
       expect(output(deps)).toContain('Deploying 2 files from /project, as they are on disk: local changes and untracked files are included');
       expect(output(deps)).toContain('Taken from git commit abc1234abc12, with local changes.');
       expect(output(deps)).not.toContain('Only committed code');
-      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', '/project/.loopscale/services.json', MODIFIED);
+      expect(deps.uploadSource).toHaveBeenCalledWith('/tmp/bundle.bundle', MANIFEST, MODIFIED);
     });
 
     // The selection follows the repository's ignore files, not the user's own git

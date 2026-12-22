@@ -28,27 +28,24 @@ async function fileBlob(filePath: string, contentType: string): Promise<Blob> {
 }
 
 /**
- * Plan B v3.1 T-B.3 (2026-06-05) — `loopscaleYamlPath` parameter renamed to
- * `servicesJsonPath`; multipart form field `loopscale_yaml` renamed to
- * `services_json` per ADR D4. Caller passes the path to the
- * `.loopscale/services.json` emitted by `loopzero build` (Plan A v2.2 thin
- * adapter). API-side payload inspection (per blueprint v2 D8) keeps
- * legacy `loopscale_yaml` field rejected with actionable E-009 error during
- * the transition window.
+ * Uploads a source archive with its services.json. The caller passes the
+ * manifest's bytes, read once by the deploy, so the manifest sent is the one
+ * the deploy derived its apps from; the form field is `services_json`. The
+ * API refuses the legacy `loopscale_yaml` field with an actionable E-009 error.
  */
 export async function uploadSource(
   baseURL: string,
   token: string | null,
   bundlePath: string,
-  servicesJsonPath: string,
+  servicesJson: Buffer,
   provenance: SourceProvenance,
 ): Promise<UploadResult> {
   // Plan v1.2 EC-5 (multipart field order): services_json MUST be appended
   // BEFORE bundle. Node's fetch + FormData preserves insertion order; the
   // API parses via ParseMultipartForm which is technically order-agnostic
   // but downstream debuggers + ADR D9 wire spec rely on this convention.
-  const servicesJsonContent = await fsPromises.readFile(servicesJsonPath, 'utf-8');
-  const jsonBlob = new Blob([servicesJsonContent], { type: 'application/json' });
+  // The bytes the deploy read once and derived its apps from.
+  const jsonBlob = new Blob([new Uint8Array(servicesJson)], { type: 'application/json' });
   const bundleBlob = await fileBlob(bundlePath, 'application/octet-stream');
 
   const formData = new FormData();

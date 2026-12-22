@@ -8,6 +8,7 @@ import * as path from 'path';
 import * as tar from 'tar';
 import {
   createSourceArchive,
+  packedDiffers,
   removeIfPresent,
   SourceArchiveError,
   findDeployDescriptor,
@@ -845,5 +846,26 @@ describe('the limits of an archive', () => {
 
     await expect(refused).rejects.toMatchObject({ code: 'BUNDLE_TOO_LARGE' });
     expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+});
+
+describe('packedDiffers', () => {
+  it('compares the bytes read before the pack with the file the archive holds', async () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-differs-'));
+    try {
+      fs.writeFileSync(path.join(project, 'loopscale.yaml'), 'project: shop\n');
+      const archive = await createSourceArchive(project, ['loopscale.yaml']);
+      try {
+        const file = path.join(project, 'loopscale.yaml');
+        expect(packedDiffers(archive, project, file, Buffer.from('project: shop\n'))).toBe(false);
+        expect(packedDiffers(archive, project, file, Buffer.from('project: edited\n'))).toBe(true);
+        expect(packedDiffers(archive, project, file, undefined)).toBe(true);
+        expect(packedDiffers(archive, project, path.join(project, 'other.json'), Buffer.from('x'))).toBe(false);
+      } finally {
+        archive.dispose();
+      }
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
   });
 });

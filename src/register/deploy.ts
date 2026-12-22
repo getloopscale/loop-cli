@@ -20,6 +20,7 @@ import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { findServicesJson } from '../adapters/services-json';
 import { uploadSource } from '../adapters/source-upload';
 import { CommandDeps } from './types';
+import * as fs from 'fs';
 import * as path from 'path';
 
 export function registerDeployCommands(deps: CommandDeps): void {
@@ -66,11 +67,12 @@ export function registerDeployCommands(deps: CommandDeps): void {
         selectSource,
         getSourceProvenance,
         createSourceBundle: createSourceArchive,
-        uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) =>
+        readServicesJson: (filePath: string) => fs.readFileSync(filePath),
+        uploadSource: (bundlePath: string, servicesJson: Buffer, provenance: SourceProvenance) =>
           // configStore.getToken() honors the LOOPSCALE_TOKEN env var; the older
           // getConfig()?.token path silently ignored env-only auth (CI mode),
           // which broke `loopscale deploy` whenever no config file was written.
-          uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJsonPath, provenance),
+          uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJson, provenance),
         submitBuild: async (input) => {
           const headers: Record<string, string> = {
             'Idempotency-Key': input.idempotencyKey,

@@ -5,17 +5,17 @@ import { DeployRenderer, DeployResult } from '../output/deploy-renderer';
 import {
   DEPLOY_TIMEOUT_MS,
   MAX_BUNDLE_SIZE_BYTES,
+  MAX_SERVICES_JSON_BYTES,
 } from '../config/constants';
 import { normalizeApps } from '../adapters/app-unit';
 import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts } from '../adapters/services-json';
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
-import { sensitiveFilesIn, SourceArchiveError, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
+import { packedDiffers, sensitiveFilesIn, SourceArchiveError, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import type {
@@ -44,12 +44,22 @@ interface PrerequisiteResult {
   config: { project: string; apps: Record<string, unknown> };
   /** The directory that holds the descriptor: what the deploy uploads, wherever it runs from. */
   root: string;
-  servicesJsonPath: string;
-  /** Set when the manifest was built from the descriptor: a temporary file to remove after the upload. */
-  generatedManifestPath: string | null;
+  /** The descriptor's bytes, as parsed. */
+  descriptor: { path: string; bytes?: Buffer };
+  /** The manifest the upload sends. */
+  manifest: ManifestSource;
   environment: string;
   selectedApps: string[];
   appUnits: ReturnType<typeof normalizeApps>;
+}
+
+/**
+ * The services.json of a deploy: its bytes, read once, and the file they came
+ * from, or null for a manifest built from the descriptor.
+ */
+interface ManifestSource {
+  path: string | null;
+  bytes: Buffer;
 }
 
 /** How often the build is read after the deploy stream ended early. */
@@ -76,12 +86,12 @@ export class DeployCommand {
       return prereqResult;
     }
 
-    const { config, root, servicesJsonPath, generatedManifestPath, selectedApps, appUnits } = prereqResult;
+    const { config, root, descriptor, manifest, selectedApps, appUnits } = prereqResult;
 
     // Phase 2: Create source bundle and upload (traced)
     const uploadResult = await tracer.startActiveSpan('loopscale.cli.deploy.bundle', async (span) => {
       try {
-        const result = await this.createAndUploadBundle(opts, config, root, servicesJsonPath);
+        const result = await this.createAndUploadBundle(opts, config, root, descriptor, manifest);
         if (typeof result === 'number') {
           span.setStatus({ code: SpanStatusCode.ERROR, message: `exit ${result}` });
         }
@@ -90,9 +100,6 @@ export class DeployCommand {
         span.setStatus({ code: SpanStatusCode.ERROR, message: String(err) });
         throw err;
       } finally {
-        if (generatedManifestPath !== null) {
-          fs.rmSync(path.dirname(generatedManifestPath), { recursive: true, force: true });
-        }
         span.end();
       }
     });
@@ -219,22 +226,34 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, (err as Error).message, 1, 'SERVICES_JSON_OVERRIDE_INVALID');
     }
     // A project that ships no manifest gets one built from the descriptor: the API
-    // builds each app from its `runtime` and `start`, as it does on a push.
-    let generatedManifestPath: string | null = null;
+    // builds each app from its `runtime` and `start`, as it does on a push. The
+    // manifest's bytes are read once: the apps are derived from them and they are
+    // what the upload sends.
+    let manifest: ManifestSource;
     if (servicesJsonResult === null) {
-      let manifest;
+      let built;
       try {
-        manifest = manifestFromDescriptor(config, selectedApps);
+        built = manifestFromDescriptor(config, selectedApps);
       } catch (err) {
         if (err instanceof DescriptorManifestError) {
           return exitWithError(this.deps, opts, err.message, 1, err.code);
         }
         throw err;
       }
-      generatedManifestPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-manifest-')), 'services.json');
-      fs.writeFileSync(generatedManifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
-      servicesJsonResult = { path: generatedManifestPath };
+      manifest = { path: null, bytes: Buffer.from(JSON.stringify(built, null, 2)) };
+    } else {
+      try {
+        manifest = { path: servicesJsonResult.path, bytes: this.deps.readServicesJson(servicesJsonResult.path) };
+      } catch (err) {
+        return exitWithError(this.deps, opts, `Failed to read ${servicesJsonResult.path}. ${(err as Error).message}`, 1, 'SERVICES_JSON_UNREADABLE');
+      }
     }
+    if (manifest.bytes.length > MAX_SERVICES_JSON_BYTES) {
+      return exitWithError(this.deps, opts,
+        `services.json is ${manifest.bytes.length} bytes, more than the ${MAX_SERVICES_JSON_BYTES} the platform accepts.`,
+        1, 'SERVICES_JSON_TOO_LARGE');
+    }
+    const generatedManifest = manifest.path === null;
 
     // T3.1a (F-dom-2): the build pipeline dispatches the build strategy on the
     // services.json `runtime` (python|node), not the legacy `framework`. Carry
@@ -243,12 +262,12 @@ export class DeployCommand {
     // failure is non-fatal — the API re-validates services.json on upload, and
     // an empty runtime fails closed clearly at build time (D4).
     try {
-      const servicesJsonContent = fs.readFileSync(servicesJsonResult.path, 'utf-8');
+      const servicesJsonContent = manifest.bytes.toString('utf-8');
       const runtimeByName = parseServicesRuntimes(servicesJsonContent);
       const startByName = parseServicesStarts(servicesJsonContent);
       // A manifest built from the descriptor already carries the descriptor's healthcheck,
       // or /health in its place; reading it back would only turn "none" into "/health".
-      const healthcheckByName = generatedManifestPath === null ? parseServicesHealthchecks(servicesJsonContent) : {};
+      const healthcheckByName = generatedManifest ? {} : parseServicesHealthchecks(servicesJsonContent);
       const unmatched: string[] = [];
       for (const unit of appUnits) {
         const rt = runtimeByName[unit.name];
@@ -297,8 +316,8 @@ export class DeployCommand {
     return {
       config,
       root,
-      servicesJsonPath: servicesJsonResult.path,
-      generatedManifestPath,
+      descriptor: { path: yamlResult.path, bytes: yamlResult.bytes },
+      manifest,
       environment,
       selectedApps,
       appUnits,
@@ -354,7 +373,8 @@ export class DeployCommand {
     opts: import('./deploy-types').DeployOptions,
     config: { apps: Record<string, unknown> },
     root: string,
-    servicesJsonPath: string,
+    descriptor: { path: string; bytes?: Buffer },
+    manifest: ManifestSource,
   ): Promise<import('./deploy-types').UploadResult | number> {
     // 8. Warn about missing lockfile (F-03: fail-fast before upload)
     if (!this.deps.hasLockfile(root)) {
@@ -391,7 +411,7 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, code);
     }
     try {
-      return await this.describeAndUpload(opts, root, selection, archive, servicesJsonPath);
+      return await this.describeAndUpload(opts, root, selection, archive, descriptor, manifest);
     } finally {
       archive.dispose();
     }
@@ -403,9 +423,18 @@ export class DeployCommand {
     root: string,
     selection: SourceSelection,
     archive: SourceArchive,
-    servicesJsonPath: string,
+    descriptor: { path: string; bytes?: Buffer },
+    manifest: ManifestSource,
   ): Promise<import('./deploy-types').UploadResult | number> {
     const { files } = selection;
+    // 9a'. The descriptor and the manifest were read before the pack. When the
+    // archive holds them, it must hold the bytes the deploy was planned from.
+    for (const config of [descriptor, manifest]) {
+      if (config.path !== null && packedDiffers(archive, root, config.path, config.bytes)) {
+        return exitWithError(this.deps, opts,
+          `${config.path} changed while the deploy read it. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
     // 9b. The provenance describes the bytes packed, not the disk after the pack.
     let provenance: SourceProvenance;
     try {
@@ -442,7 +471,7 @@ export class DeployCommand {
     // 11. Upload source
     let uploadResult: import('./deploy-types').UploadResult;
     try {
-      uploadResult = await this.deps.uploadSource(archive.path, servicesJsonPath, provenance);
+      uploadResult = await this.deps.uploadSource(archive.path, manifest.bytes, provenance);
     } catch (err) {
       return handleError(this.deps, opts, err, 'Upload rejected');
     }

@@ -56,6 +56,8 @@ export interface LoopScaleYamlResult {
   /** Base name of `path`: which of DESCRIPTOR_FILE_NAMES was read. */
   fileName: string;
   content: LoopScaleYaml;
+  /** The bytes content was parsed from, when it was read from a file. */
+  bytes?: Buffer;
   parseError?: string;
 }
 
@@ -184,13 +186,14 @@ export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlRe
     const fileName = DESCRIPTOR_FILE_NAMES.find((name) => fs.existsSync(path.join(dir, name)));
     if (fileName) {
       const candidate = path.join(dir, fileName);
-      const raw = fs.readFileSync(candidate, 'utf-8');
+      // Read once: what is parsed is what a deploy checks against its archive.
+      const bytes = fs.readFileSync(candidate);
       try {
-        const content = parseLoopScaleYaml(raw);
-        return { path: candidate, fileName, content };
+        const content = parseLoopScaleYaml(bytes.toString('utf-8'));
+        return { path: candidate, fileName, content, bytes };
       } catch (e) {
         const parseError = (e as Error).message.replace(DESCRIPTOR_FILE_NAME, fileName);
-        return { path: candidate, fileName, content: { project: '', apps: {} }, parseError };
+        return { path: candidate, fileName, content: { project: '', apps: {} }, bytes, parseError };
       }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {
