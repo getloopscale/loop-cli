@@ -16,6 +16,11 @@ interface SSEEvent {
   data: Record<string, unknown>;
 }
 
+/** A packed source that only records its removal. */
+function fakeArchive(archivePath = '/tmp/bundle.bundle'): { path: string; dispose: jest.Mock } {
+  return { path: archivePath, dispose: jest.fn() };
+}
+
 function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
   return {
     getToken: jest.fn().mockReturnValue('ghp_test123'),
@@ -34,7 +39,7 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     hasLockfile: jest.fn().mockReturnValue(true),
     selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
-    createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
+    createSourceBundle: jest.fn().mockResolvedValue(fakeArchive()),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api', 'web'] }),
     submitBuild: jest.fn().mockResolvedValue({
       build_id: 'build-deadbeef',
@@ -59,7 +64,6 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       }
     ),
     getSecrets: jest.fn().mockResolvedValue([]),
-    cleanupFile: jest.fn(),
     generateIdempotencyKey: jest.fn().mockReturnValue('uuid-key-1234'),
     writeTo: jest.fn(),
     writeError: jest.fn(),
@@ -79,7 +83,7 @@ describe('DeployCommand', () => {
       expect(deps.getToken).toHaveBeenCalled();
       expect(deps.findLoopScaleYaml).toHaveBeenCalled();
       expect(deps.selectSource).toHaveBeenCalledWith('/project');
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, '/tmp/bundle.bundle');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, expect.objectContaining({ path: '/tmp/bundle.bundle' }));
       expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.uploadSource).toHaveBeenCalled();
       expect(deps.submitBuild).toHaveBeenCalled();
@@ -143,13 +147,30 @@ describe('DeployCommand', () => {
       );
     });
 
-    it('should cleanup temp bundle file after upload', async () => {
-      const deps = createMockDeps();
+    it('removes the archive after the upload', async () => {
+      const archive = fakeArchive();
+      const deps = createMockDeps({ createSourceBundle: jest.fn().mockResolvedValue(archive) });
       const cmd = new DeployCommand(deps);
 
       await cmd.execute({});
 
-      expect(deps.cleanupFile).toHaveBeenCalledWith('/tmp/bundle.bundle');
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+      expect(archive.dispose.mock.invocationCallOrder[0]).toBeGreaterThan((deps.uploadSource as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('removes the archive when a step after the pack throws', async () => {
+      const archive = fakeArchive();
+      const deps = createMockDeps({
+        createSourceBundle: jest.fn().mockResolvedValue(archive),
+        writeTo: jest.fn().mockImplementation((line: string) => {
+          if (line.startsWith('Deploying ')) throw new Error('stdout closed');
+        }),
+      });
+
+      await expect(new DeployCommand(deps).execute({})).rejects.toThrow('stdout closed');
+
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
+      expect(deps.uploadSource).not.toHaveBeenCalled();
     });
 
     it('should display worker apps without URL as deployed', async () => {
@@ -1265,20 +1286,21 @@ describe('DeployCommand', () => {
       expect(output(deps)).toContain(
         'Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.',
       );
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, '/tmp/bundle.bundle');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, expect.objectContaining({ path: '/tmp/bundle.bundle' }));
     });
 
     // The provenance reads the archive, so it runs on the packed bytes; when it
     // fails the archive is removed and nothing is uploaded.
     it('computes the provenance of the packed archive and removes the archive when that fails', async () => {
-      const createSourceBundle = jest.fn().mockResolvedValue('/tmp/bundle.bundle');
+      const archive = fakeArchive();
+      const createSourceBundle = jest.fn().mockResolvedValue(archive);
       const getSourceProvenance = jest.fn().mockRejectedValue(new Error('fatal: bad object'));
       const deps = createMockDeps({ createSourceBundle, getSourceProvenance });
       const exitCode = await new DeployCommand(deps).execute({});
 
       expect(exitCode).toBe(1);
       expect(createSourceBundle.mock.invocationCallOrder[0]).toBeLessThan(getSourceProvenance.mock.invocationCallOrder[0]);
-      expect(deps.cleanupFile).toHaveBeenCalledWith('/tmp/bundle.bundle');
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
       expect(deps.uploadSource).not.toHaveBeenCalled();
       expect((deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n')).toContain('fatal: bad object');
     });

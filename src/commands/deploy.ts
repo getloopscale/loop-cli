@@ -11,7 +11,7 @@ import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts }
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
-import { sensitiveFilesIn, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
+import { sensitiveFilesIn, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
@@ -381,20 +381,35 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, `No files to deploy under ${root}. Check .gitignore and .loopscaleignore.`, 1, 'SOURCE_ID_FAILED');
     }
 
-    // 9a. Pack the selection as a tar.gz
-    let bundlePath: string;
+    // 9a. Pack the selection as a tar.gz. The archive is removed however the
+    // rest of the upload ends.
+    let archive: SourceArchive;
     try {
-      bundlePath = await this.deps.createSourceBundle(root, files);
+      archive = await this.deps.createSourceBundle(root, files);
     } catch (err) {
       return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
     }
+    try {
+      return await this.describeAndUpload(opts, root, selection, archive, servicesJsonPath);
+    } finally {
+      archive.dispose();
+    }
+  }
 
+  /** Says what is uploaded, checks the archive and uploads it. */
+  private async describeAndUpload(
+    opts: import('./deploy-types').DeployOptions,
+    root: string,
+    selection: SourceSelection,
+    archive: SourceArchive,
+    servicesJsonPath: string,
+  ): Promise<import('./deploy-types').UploadResult | number> {
+    const { files } = selection;
     // 9b. The provenance describes the bytes packed, not the disk after the pack.
     let provenance: SourceProvenance;
     try {
-      provenance = await this.deps.getSourceProvenance(root, selection, bundlePath);
+      provenance = await this.deps.getSourceProvenance(root, selection, archive);
     } catch (err) {
-      this.deps.cleanupFile(bundlePath);
       return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
     }
 
@@ -417,9 +432,8 @@ export class DeployCommand {
 
     // 10b. Validate bundle size before upload (MOD-5)
     try {
-      const stat = fs.statSync(bundlePath);
+      const stat = fs.statSync(archive.path);
       if (stat.size > MAX_BUNDLE_SIZE_BYTES) {
-        this.deps.cleanupFile(bundlePath);
         const sizeMB = Math.ceil(stat.size / (1024 * 1024));
         return exitWithError(this.deps, opts,
           `Source bundle too large (${sizeMB}MB, max 500MB). Reduce repository size or use .gitignore to exclude large files.`,
@@ -432,16 +446,12 @@ export class DeployCommand {
     // 11. Upload source
     let uploadResult: import('./deploy-types').UploadResult;
     try {
-      uploadResult = await this.deps.uploadSource(bundlePath, servicesJsonPath, provenance);
+      uploadResult = await this.deps.uploadSource(archive.path, servicesJsonPath, provenance);
     } catch (err) {
-      this.deps.cleanupFile(bundlePath);
       return handleError(this.deps, opts, err, 'Upload rejected');
     }
 
-    // 12. Cleanup temp file
-    this.deps.cleanupFile(bundlePath);
-
-    // 12b. The platform names the source by its content; that name is what the build uses.
+    // 12. The platform names the source by its content; that name is what the build uses.
     if (!opts.json) {
       this.deps.writeTo(`Uploaded source ${uploadResult.commit_sha}`);
     }

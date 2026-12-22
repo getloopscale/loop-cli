@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   createSourceArchive,
+  removeIfPresent,
   findDeployDescriptor,
   getSourceProvenance,
   selectSource,
@@ -44,16 +45,16 @@ async function provenanceOf(root: string): Promise<SourceProvenance> {
   try {
     return await getSourceProvenance(root, selection, archive);
   } finally {
-    fs.unlinkSync(archive);
+    archive.dispose();
   }
 }
 
 async function packed(root: string, files: string[]): Promise<string[]> {
   const archive = await createSourceArchive(root, files);
   try {
-    return [...archiveEntries(archive).keys()].sort();
+    return [...archiveEntries(archive.path).keys()].sort();
   } finally {
-    fs.unlinkSync(archive);
+    archive.dispose();
   }
 }
 
@@ -95,13 +96,13 @@ describe('the source a deploy uploads', () => {
     const files = selectSource(root).files;
     const archive = await createSourceArchive(root, files);
     try {
-      const entries = archiveEntries(archive);
+      const entries = archiveEntries(archive.path);
       expect([...entries.keys()].sort()).toEqual(['.gitignore', 'loopscale.yaml', 'secret.pem', 'server.js', 'src/kept.js', 'untracked.js']);
       expect(entries.get('server.js')).toBe('changed locally');
       expect(entries.get('untracked.js')).toBe('never committed');
       expect(sensitiveFilesIn(files)).toEqual(['secret.pem']);
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 
@@ -149,9 +150,9 @@ describe('the source a deploy uploads', () => {
     expect(files).toEqual(['.gitignore', 'loopscale.yaml', 'server.js', 'src/kept.js']);
     const archive = await createSourceArchive(root, files);
     try {
-      expect([...archiveEntries(archive).keys()].sort()).toEqual(files);
+      expect([...archiveEntries(archive.path).keys()].sort()).toEqual(files);
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
     // What git ignores is neither uploaded nor a local change.
     expect(await provenanceOf(root)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
@@ -177,11 +178,11 @@ describe('the source a deploy uploads', () => {
     ]);
     const archive = await createSourceArchive(root, files);
     try {
-      const entries = archiveEntries(archive);
+      const entries = archiveEntries(archive.path);
       expect([...entries.keys()].sort()).toEqual(files);
       expect(entries.get('src/keep.gen.js')).toBe('kept again');
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 
@@ -196,12 +197,12 @@ describe('the source a deploy uploads', () => {
     expect(files).toEqual(expect.arrayContaining(['@notes', '@scope/pkg/index.js']));
     const archive = await createSourceArchive(root, files);
     try {
-      const entries = archiveEntries(archive);
+      const entries = archiveEntries(archive.path);
       expect([...entries.keys()].sort()).toEqual(files);
       expect(entries.get('@scope/pkg/index.js')).toBe('scoped');
       expect(entries.get('@notes')).toBe('a file');
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 
@@ -265,10 +266,10 @@ describe('selectSource and sensitiveFilesIn', () => {
   it('packs an empty selection as a valid gzip', async () => {
     const archive = await createSourceArchive(dir, []);
     try {
-      expect([...fs.readFileSync(archive).subarray(0, 2)]).toEqual([0x1f, 0x8b]);
-      expect(archiveEntries(archive).size).toBe(0);
+      expect([...fs.readFileSync(archive.path).subarray(0, 2)]).toEqual([0x1f, 0x8b]);
+      expect(archiveEntries(archive.path).size).toBe(0);
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 });
@@ -408,10 +409,10 @@ describe('the archive of a selection', () => {
       fs.utimesSync(path.join(root, 'a.js'), new Date(2001, 1, 1), new Date(2001, 1, 1));
       const second = await createSourceArchive(root, ['a.js']);
       try {
-        expect(fs.readFileSync(second).equals(fs.readFileSync(first))).toBe(true);
+        expect(fs.readFileSync(second.path).equals(fs.readFileSync(first.path))).toBe(true);
       } finally {
-        fs.unlinkSync(first);
-        fs.unlinkSync(second);
+        first.dispose();
+        second.dispose();
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -489,14 +490,14 @@ describe('the provenance of a packed source', () => {
     try {
       expect((await getSourceProvenance(repo, selection, changed)).treeModified).toBe(true);
     } finally {
-      fs.unlinkSync(changed);
+      changed.dispose();
     }
     const clean = await createSourceArchive(repo, selection.files);
     fs.writeFileSync(path.join(repo, 'server.js'), 'changed after the pack');
     try {
       expect((await getSourceProvenance(repo, selection, clean)).treeModified).toBe(false);
     } finally {
-      fs.unlinkSync(clean);
+      clean.dispose();
     }
   });
 
@@ -592,7 +593,7 @@ describe('the rules the provenance applies', () => {
       fs.writeFileSync(path.join(repo, '.gitignore'), '');
       expect(await getSourceProvenance(repo, selection, archive)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: false });
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 
@@ -604,7 +605,7 @@ describe('the rules the provenance applies', () => {
       fs.writeFileSync(path.join(repo, '.loopscaleignore'), 'notes.txt\n');
       expect((await getSourceProvenance(repo, selection, archive)).treeModified).toBe(true);
     } finally {
-      fs.unlinkSync(archive);
+      archive.dispose();
     }
   });
 });
@@ -673,5 +674,57 @@ describe('where the repository is', () => {
     fs.mkdirSync(project);
     for (const f of ['loopscale.yaml', 'by-git.txt']) fs.writeFileSync(path.join(project, f), f);
     expect(selectSource(project).files).toEqual(['loopscale.yaml']);
+  });
+});
+
+// The archive holds the project's bytes: nobody else reads it, and nothing of
+// it outlives the deploy, whether the pack succeeds or not.
+describe('the temporary archive', () => {
+  let tmp: string;
+  let project: string;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-tmpdir-'));
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-project-'));
+    fs.writeFileSync(path.join(project, 'a.js'), 'a');
+    fs.writeFileSync(path.join(project, 'b.js'), 'b');
+  });
+
+  afterEach(() => {
+    fs.chmodSync(project, 0o700);
+    for (const f of fs.readdirSync(project)) fs.chmodSync(path.join(project, f), 0o600);
+    fs.rmSync(project, { recursive: true, force: true });
+    for (const d of fs.readdirSync(tmp)) fs.chmodSync(path.join(tmp, d), 0o700);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('is readable by its owner only, in a directory of its own', async () => {
+    const archive = await createSourceArchive(project, ['a.js', 'b.js'], tmp);
+    try {
+      expect(path.dirname(path.dirname(archive.path))).toBe(tmp);
+      expect(fs.statSync(archive.path).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(path.dirname(archive.path)).mode & 0o777).toBe(0o700);
+    } finally {
+      archive.dispose();
+    }
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it('leaves nothing behind when the pack fails', async () => {
+    fs.chmodSync(path.join(project, 'b.js'), 0o000);
+
+    await expect(createSourceArchive(project, ['a.js', 'b.js'], tmp)).rejects.toThrow(/EACCES/);
+
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+
+  it('is removed once, and a removal that fails is reported', async () => {
+    const archive = await createSourceArchive(project, ['a.js'], tmp);
+    fs.chmodSync(path.dirname(archive.path), 0o500);
+    expect(() => archive.dispose()).toThrow(/EACCES/);
+    fs.chmodSync(path.dirname(archive.path), 0o700);
+    archive.dispose();
+    expect(() => archive.dispose()).not.toThrow();
+    expect(() => removeIfPresent(path.join(tmp, 'never-made'))).not.toThrow();
   });
 });

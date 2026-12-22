@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
-import type { SourceProvenance, SourceSelection } from '../adapters/source-tree';
+import type { SourceArchive, SourceProvenance, SourceSelection } from '../adapters/source-tree';
 
 export interface UploadResult {
   /** The reference the platform keeps the source under (ch-<digest>); a deploy names it. */
@@ -112,14 +112,13 @@ export interface DeployDeps {
   /** What a deploy of root uploads (adapters/source-tree): the one selection every step uses. */
   selectSource: (root: string) => SourceSelection;
   /** The commit checked out under root and whether the archive packed from the selection differs from it. */
-  getSourceProvenance: (root: string, selection: SourceSelection, archive: string) => Promise<SourceProvenance>;
-  /** Packs the selected files of root as a tar.gz and returns the temporary file's path. */
-  createSourceBundle: (root: string, files: string[]) => Promise<string>;
+  getSourceProvenance: (root: string, selection: SourceSelection, archive: SourceArchive) => Promise<SourceProvenance>;
+  /** Packs the selected files of root as a tar.gz in a private temporary directory; the caller disposes of it. */
+  createSourceBundle: (root: string, files: string[]) => Promise<SourceArchive>;
   uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) => Promise<UploadResult>;
   submitBuild: (input: SubmitBuildInput) => Promise<SubmitBuildResult>;
   connectSSE: (buildId: string, onEvent: (event: SSEEvent) => void) => SSEConnection;
   getSecrets: (project: string, environment: string) => Promise<string[]>;
-  cleanupFile: (filePath: string) => void;
   generateIdempotencyKey: (commitSha: string, project: string, environment: string, apps: string[]) => string;
   /** Check build state as fallback when SSE stream breaks. */
   getBuildStatus?: (buildId: string) => Promise<BuildStatus>;

@@ -18,7 +18,6 @@ import { hasLockfile, getGitRoot } from '../adapters/git';
 import { createSourceArchive, findDeployDescriptor, getSourceProvenance, selectSource, type SourceProvenance } from '../adapters/source-tree';
 import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { findServicesJson } from '../adapters/services-json';
-import { cleanupFile } from '../adapters/source-bundle';
 import { uploadSource } from '../adapters/source-upload';
 import { CommandDeps } from './types';
 import * as path from 'path';
@@ -118,7 +117,6 @@ export function registerDeployCommands(deps: CommandDeps): void {
           );
           return result.secrets.map((s) => s.name);
         },
-        cleanupFile,
         getBuildStatus: async (buildId: string) => {
           const result = await apiClient.get<{ status: string; error_message?: string }>(
             `/api/v1/builds/${encodeURIComponent(buildId)}`

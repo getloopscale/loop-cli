@@ -289,23 +289,57 @@ export function sensitiveFilesIn(files: string[]): string[] {
   return files.filter((f) => SENSITIVE_PATTERNS.some((p) => p.test(path.posix.basename(f))));
 }
 
-/** Packs the files of a selection (selectSource) as a tar.gz in a temporary file and returns its path. */
-export async function createSourceArchive(root: string, files: string[]): Promise<string> {
-  const archive = path.join(os.tmpdir(), `loopscale-source-${crypto.randomUUID()}.tar.gz`);
+/**
+ * A packed source: the tar.gz, in a directory of its own that only this user
+ * can read, and the removal of both.
+ */
+export interface SourceArchive {
+  readonly path: string;
+  /** Removes the archive and its directory; one already gone is not an error, any other failure is thrown. */
+  dispose(): void;
+}
+
+/** Removes target and what it holds. A target already gone is not an error; any other failure is thrown. */
+export function removeIfPresent(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+}
+
+/**
+ * Packs the files of a selection (selectSource) as a tar.gz. The archive is
+ * written with mode 0600 in a directory made by mkdtemp (0700), and a pack that
+ * fails removes what it wrote before the error reaches the caller. tmpRoot is
+ * where the directory is made, the system's temporary directory by default.
+ */
+export async function createSourceArchive(root: string, files: string[], tmpRoot: string = os.tmpdir()): Promise<SourceArchive> {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'loopscale-source-'));
+  const archive = path.join(dir, 'source.tar.gz');
+  try {
+    await packInto(archive, root, files);
+  } catch (err) {
+    removeIfPresent(dir);
+    throw err;
+  }
+  return { path: archive, dispose: () => removeIfPresent(dir) };
+}
+
+async function packInto(archive: string, root: string, files: string[]): Promise<void> {
   if (files.length === 0) {
     // tar refuses an empty list; the upload refuses an empty project with its own message.
     const { gzipSync } = await import('zlib');
-    fs.writeFileSync(archive, gzipSync(Buffer.alloc(1024)), { mode: 0o600 });
-    return archive;
+    fs.writeFileSync(archive, gzipSync(Buffer.alloc(1024)), { mode: 0o600, flag: 'wx' });
+    return;
   }
   // tar reads a name that starts with @ as an archive to append (npm scopes
   // start with one), so every path is given as ./<path>.
   await tar.create(
     // noMtime: the bytes depend on the files' content and names, not on when they were touched.
-    { gzip: true, file: archive, cwd: root, portable: true, noMtime: true, noDirRecurse: true },
+    { gzip: true, file: archive, mode: 0o600, cwd: root, portable: true, noMtime: true, noDirRecurse: true },
     files.map((f) => `./${f}`),
   );
-  return archive;
 }
 
 /** The hash git names its objects with in a repository: sha1, or sha256 for a repository made with --object-format=sha256. */
@@ -370,12 +404,12 @@ function committedFiles(root: string, commit: string): Map<string, CommittedFile
  * modified. Outside a git repository, or in one with no commit yet, there is no
  * commit and nothing to differ from.
  */
-export async function getSourceProvenance(root: string, selection: SourceSelection, archive: string): Promise<SourceProvenance> {
+export async function getSourceProvenance(root: string, selection: SourceSelection, archive: SourceArchive): Promise<SourceProvenance> {
   // --verify -q exits 1, silently, when HEAD names no commit yet.
   const commit = gitUnless(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'],
     (err) => notARepository(err) || err.status === 1);
   if (commit === null) return { commit: null, treeModified: false };
-  const packed = await packedFiles(archive, objectFormatOf(root));
+  const packed = await packedFiles(archive.path, objectFormatOf(root));
   const committed = committedFiles(root, commit);
   const treeModified = [...packed].some(([name, file]) => {
     const was = committed.get(name);
