@@ -11,6 +11,7 @@ import * as tar from 'tar';
 import type { CreateFS } from 'tar';
 import ignore, { type Ignore } from 'ignore';
 import { findLoopScaleYaml, type LoopScaleYamlResult } from './loopscale-yaml';
+import { SOURCE_TREE_LIMITS, type SourceTreeLimits } from '../config/constants';
 
 /**
  * The source of a deploy is the working tree of the directory that holds the
@@ -304,6 +305,8 @@ export interface PackedFile {
  */
 export interface SourceArchive {
   readonly path: string;
+  /** The archive's size in bytes, compressed. */
+  readonly size: number;
   /** Every entry of the archive, a regular file, by path relative to the deploy root. */
   readonly files: ReadonlyMap<string, PackedFile>;
   /** Removes the archive and its directory; one already gone is not an error, any other failure is thrown. */
@@ -338,21 +341,29 @@ export function removeIfPresent(target: string): void {
  * and a pack that fails removes what it wrote before the error reaches the
  * caller. tmpRoot is where the directory is made, the system's temporary
  * directory by default.
+ *
+ * The archive is read back as a stream, entry by entry, and refused with
+ * BUNDLE_TOO_LARGE past what the platform extracts (limits, by default
+ * SOURCE_TREE_LIMITS), before it leaves the machine.
  */
-export async function createSourceArchive(root: string, files: string[], tmpRoot: string = os.tmpdir()): Promise<SourceArchive> {
+export async function createSourceArchive(
+  root: string, files: string[], tmpRoot: string = os.tmpdir(), limits: SourceTreeLimits = SOURCE_TREE_LIMITS,
+): Promise<SourceArchive> {
   const dir = fs.mkdtempSync(path.join(tmpRoot, 'loopscale-source-'));
   const archive = path.join(dir, 'source.tar.gz');
   let packed: Map<string, PackedFile>;
+  let size: number;
   try {
     await packInto(archive, root, files);
     // An empty selection is a gzip of one empty block, which holds no entry to read.
-    packed = files.length === 0 ? new Map() : await packedFiles(archive);
+    packed = files.length === 0 ? new Map() : await packedFiles(archive, limits);
     requireSelection(packed, files);
+    size = fs.statSync(archive).size;
   } catch (err) {
     removeIfPresent(dir);
     throw err;
   }
-  return { path: archive, files: packed, dispose: () => removeIfPresent(dir) };
+  return { path: archive, size, files: packed, dispose: () => removeIfPresent(dir) };
 }
 
 /**
@@ -394,9 +405,13 @@ async function packInto(archive: string, root: string, files: string[]): Promise
   );
 }
 
-/** The entries of an archive, read as a stream: no entry is held in memory. */
-async function packedFiles(archive: string): Promise<Map<string, PackedFile>> {
+/**
+ * The entries of an archive, read as a stream: no entry is held in memory, and
+ * the limits are checked from each header before its body is read.
+ */
+async function packedFiles(archive: string, limits: SourceTreeLimits): Promise<Map<string, PackedFile>> {
   const files = new Map<string, PackedFile>();
+  let total = 0;
   await tar.t({
     file: archive,
     strict: true,
@@ -409,7 +424,18 @@ async function packedFiles(archive: string): Promise<Map<string, PackedFile>> {
       if (files.has(name)) {
         throw new SourceArchiveError(`${name} is in the archive twice.`, 'SOURCE_CHANGED');
       }
-      const header = `blob ${entry.size}\0`;
+      const size = entry.size ?? 0;
+      total += size;
+      if (files.size + 1 > limits.entries) {
+        throw new SourceArchiveError(`The source has more than ${limits.entries} files, the most the platform accepts.`, 'BUNDLE_TOO_LARGE');
+      }
+      if (size > limits.fileBytes) {
+        throw new SourceArchiveError(`${name} is ${size} bytes, more than the ${limits.fileBytes} the platform accepts for one file.`, 'BUNDLE_TOO_LARGE');
+      }
+      if (total > limits.totalBytes) {
+        throw new SourceArchiveError(`The source holds more than ${limits.totalBytes} bytes, the most the platform accepts.`, 'BUNDLE_TOO_LARGE');
+      }
+      const header = `blob ${size}\0`;
       const sha1 = crypto.createHash('sha1').update(header);
       const sha256 = crypto.createHash('sha256').update(header);
       const reader = entry.body.getReader();

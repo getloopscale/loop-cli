@@ -804,3 +804,46 @@ describe('the archive and the selection', () => {
     await expect(createSourceArchive(project, ['a.js', 'b.js'])).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
   });
 });
+
+// The platform refuses an archive that expands past its limits; the CLI applies
+// the same limits while it reads the archive, before the upload.
+describe('the limits of an archive', () => {
+  let project: string;
+  let tmp: string;
+  const limits = { entries: 2, fileBytes: 4, totalBytes: 6 };
+
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-limits-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-limits-tmp-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  function write(files: Record<string, string>): string[] {
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(project, name), text);
+    return Object.keys(files).sort();
+  }
+
+  it('accepts a source at the limits and records its size', async () => {
+    const archive = await createSourceArchive(project, write({ 'a.js': 'aaaa', 'b.js': 'bb' }), tmp, limits);
+    try {
+      expect(archive.size).toBe(fs.statSync(archive.path).size);
+    } finally {
+      archive.dispose();
+    }
+  });
+
+  it.each([
+    ['more files than the platform extracts', { 'a.js': 'a', 'b.js': 'b', 'c.js': 'c' }],
+    ['a file larger than the platform extracts', { 'a.js': 'aaaaa' }],
+    ['more bytes in all than the platform extracts', { 'a.js': 'aaaa', 'b.js': 'bbb' }],
+  ])('refuses %s and leaves nothing behind', async (_case, files) => {
+    const refused = createSourceArchive(project, write(files), tmp, limits);
+
+    await expect(refused).rejects.toMatchObject({ code: 'BUNDLE_TOO_LARGE' });
+    expect(fs.readdirSync(tmp)).toEqual([]);
+  });
+});

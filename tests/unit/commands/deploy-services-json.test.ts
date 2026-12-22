@@ -37,7 +37,7 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     hasLockfile: jest.fn().mockReturnValue(true),
     selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
-    createSourceBundle: jest.fn().mockResolvedValue({ path: '/tmp/bundle.bundle', dispose: () => undefined }),
+    createSourceBundle: jest.fn().mockResolvedValue({ path: '/tmp/bundle.bundle', size: 1024, files: new Map(), dispose: () => undefined }),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api'] }),
     submitBuild: jest.fn().mockResolvedValue({ build_id: 'b1', deploy_id: 'd1', status: 'queued' }),
     connectSSE: jest.fn().mockImplementation((_buildId: string, onEvent: (e: SSEEvent) => void) => {
@@ -166,7 +166,7 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
       hasLockfile: () => false,
       selectSource: () => selectionOf([]),
       getSourceProvenance: async () => ({ commit: null, treeModified: false }),
-      createSourceBundle: async () => ({ path: '/tmp/bundle', dispose: () => undefined }),
+      createSourceBundle: async () => ({ path: '/tmp/bundle', size: 1024, files: new Map(), dispose: () => undefined }),
       uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
       connectSSE: () => ({ close: () => undefined }),

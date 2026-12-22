@@ -432,16 +432,11 @@ export class DeployCommand {
     }
 
     // 10b. Validate bundle size before upload (MOD-5)
-    try {
-      const stat = fs.statSync(archive.path);
-      if (stat.size > MAX_BUNDLE_SIZE_BYTES) {
-        const sizeMB = Math.ceil(stat.size / (1024 * 1024));
-        return exitWithError(this.deps, opts,
-          `Source bundle too large (${sizeMB}MB, max 500MB). Reduce repository size or use .gitignore to exclude large files.`,
-          1, 'BUNDLE_TOO_LARGE');
-      }
-    } catch {
-      // Can't stat — proceed anyway, server will reject if too large
+    if (archive.size > MAX_BUNDLE_SIZE_BYTES) {
+      const sizeMB = Math.ceil(archive.size / (1024 * 1024));
+      return exitWithError(this.deps, opts,
+        `Source bundle too large (${sizeMB}MB, max 500MB). Reduce repository size or use .gitignore to exclude large files.`,
+        1, 'BUNDLE_TOO_LARGE');
     }
 
     // 11. Upload source

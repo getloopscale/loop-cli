@@ -17,8 +17,8 @@ interface SSEEvent {
 }
 
 /** A packed source that only records its removal. */
-function fakeArchive(archivePath = '/tmp/bundle.bundle'): { path: string; dispose: jest.Mock } {
-  return { path: archivePath, dispose: jest.fn() };
+function fakeArchive(archivePath = '/tmp/bundle.bundle', size = 1024): { path: string; size: number; files: Map<string, never>; dispose: jest.Mock } {
+  return { path: archivePath, size, files: new Map(), dispose: jest.fn() };
 }
 
 function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
@@ -156,6 +156,18 @@ describe('DeployCommand', () => {
 
       expect(archive.dispose).toHaveBeenCalledTimes(1);
       expect(archive.dispose.mock.invocationCallOrder[0]).toBeGreaterThan((deps.uploadSource as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('refuses an archive past the upload limit before it is sent', async () => {
+      const archive = fakeArchive('/tmp/bundle.bundle', 500 * 1024 * 1024 + 1);
+      const deps = createMockDeps({ createSourceBundle: jest.fn().mockResolvedValue(archive) });
+
+      const code = await new DeployCommand(deps).execute({ json: true });
+
+      expect(code).toBe(1);
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"BUNDLE_TOO_LARGE"'));
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+      expect(archive.dispose).toHaveBeenCalledTimes(1);
     });
 
     it('exits with the code of a refused pack', async () => {

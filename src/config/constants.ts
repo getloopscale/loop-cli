@@ -159,6 +159,32 @@ export const DEPLOY_TIMEOUT_MS = envInt('LOOPSCALE_DEPLOY_TIMEOUT', 30 * 60 * 10
 /** Maximum environment name length (RFC 1123 label). */
 export const MAX_ENVIRONMENT_NAME_LENGTH = 63;
 
-/** Maximum source bundle size in bytes (500MB). Fail fast before upload. */
+/**
+ * Maximum source bundle size in bytes (500MB), the bound the platform puts on
+ * the archive part of an upload (sourcearchive.MaxArchiveBytes in loop-runtime).
+ * Fail fast before upload.
+ */
 export const MAX_BUNDLE_SIZE_BYTES = 500 * 1024 * 1024;
+
+/**
+ * Maximum size of the services.json part of an upload, the platform's
+ * maxServicesJSONSize: 256 KiB.
+ */
+export const MAX_SERVICES_JSON_BYTES = 256 * 1024;
+
+/** What one source archive may expand to: the platform's archive.DefaultLimits. */
+export interface SourceTreeLimits {
+  /** Entries in the archive. */
+  entries: number;
+  /** Bytes of one file. */
+  fileBytes: number;
+  /** Bytes of all the files. */
+  totalBytes: number;
+}
+
+export const SOURCE_TREE_LIMITS: SourceTreeLimits = {
+  entries: 100_000,
+  fileBytes: 1024 * 1024 * 1024,
+  totalBytes: 5 * 1024 * 1024 * 1024,
+};
 
