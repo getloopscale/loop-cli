@@ -66,6 +66,10 @@ function textResponse(status: number, text: string): Response {
 const NO_COMMIT = { commit: null, treeModified: false };
 const MANIFEST = Buffer.from('{"version":2,"services":[]}');
 
+/** The digest of an archive the API stored, and the reference it keeps it under. */
+const STORED_DIGEST = 'd'.repeat(64);
+const STORED_REF = `ch-${STORED_DIGEST}`;
+
 describe('uploadSource', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
@@ -78,7 +82,7 @@ describe('uploadSource', () => {
   describe('provenance', () => {
     async function sentParts(provenance: { commit: string | null; treeModified: boolean }): Promise<[string, string][]> {
       const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'ch-abc', apps: ['api'], source_digest: 'd'.repeat(64), source_size: 10 })
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api'], source_digest: STORED_DIGEST, source_size: 10 })
       );
       await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, provenance);
       const body = (fetchSpy.mock.calls[0][1] as RequestInit).body as FormData;
@@ -106,7 +110,7 @@ describe('uploadSource', () => {
   describe('F-01: timeout when API unreachable', () => {
     it('should pass AbortSignal.timeout to fetch', async () => {
       const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api'], source_digest: 'd'.repeat(64), source_size: 10 })
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api'], source_digest: STORED_DIGEST, source_size: 10 })
       );
 
       await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
@@ -287,14 +291,14 @@ describe('uploadSource', () => {
   describe('success path', () => {
     it('should return parsed response on success', async () => {
       jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api', 'web'], source_digest: 'd'.repeat(64), source_size: 10 })
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api', 'web'], source_digest: STORED_DIGEST, source_size: 10 })
       );
 
       const result = await uploadSource(
         'http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT
       );
 
-      expect(result).toEqual({ commit_sha: 'abc123', apps: ['api', 'web'], source_digest: 'd'.repeat(64), source_size: 10 });
+      expect(result).toEqual({ commit_sha: STORED_REF, apps: ['api', 'web'], source_digest: STORED_DIGEST, source_size: 10 });
     });
   });
 
@@ -317,6 +321,32 @@ describe('uploadSource', () => {
         code: 'API_INCOMPATIBLE',
         message: expect.stringContaining('http://localhost:3001'),
       });
+    });
+  });
+
+  // The reference a deploy names is ch-<digest> of the archive the API stored.
+  // An answer whose reference names another archive, or whose size is not a
+  // byte count, contradicts itself: no build starts from it.
+  describe('an answer that contradicts itself', () => {
+    it.each([
+      ['a reference to another archive', { commit_sha: `ch-${'e'.repeat(64)}`, source_size: 10 }],
+      ['a reference that is not ch-<digest>', { commit_sha: 'abc123', source_size: 10 }],
+      ['the bare digest as the reference', { commit_sha: STORED_DIGEST, source_size: 10 }],
+      ['a negative size', { commit_sha: STORED_REF, source_size: -1 }],
+      ['a size of zero', { commit_sha: STORED_REF, source_size: 0 }],
+      ['a fractional size', { commit_sha: STORED_REF, source_size: 10.5 }],
+      ['a size past the safe integers', { commit_sha: STORED_REF, source_size: 2 ** 53 }],
+      ['a size as text', { commit_sha: STORED_REF, source_size: '10' }],
+      ['no app list', { commit_sha: STORED_REF, source_size: 10, apps: undefined }],
+    ])('is refused when it has %s', async (_case, fields) => {
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jsonResponse(200, { apps: ['api'], source_digest: STORED_DIGEST, ...fields }),
+      );
+
+      const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.tar.gz', MANIFEST, NO_COMMIT);
+
+      await expect(refused).rejects.toBeInstanceOf(ApiError);
+      await expect(refused).rejects.toMatchObject({ code: 'API_INCOMPATIBLE' });
     });
   });
 

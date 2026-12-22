@@ -293,7 +293,7 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
       getSourceProvenance: async () => ({ commit: null, treeModified: false }),
       createSourceBundle: async () => ({ path: '/tmp/bundle', size: 1024, files: new Map(), dispose: () => undefined }),
       readServicesJson: () => Buffer.from('{}'),
-      uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),
+      uploadSource: async () => ({ commit_sha: `ch-${'d'.repeat(64)}`, apps: [] as string[], source_digest: 'd'.repeat(64), source_size: 10 }),
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
       connectSSE: () => ({ close: () => undefined }),
       getSecrets: async () => [],

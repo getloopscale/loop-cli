@@ -136,13 +136,13 @@ export async function uploadSource(
     throw ApiError.fromHttpStatus(resp.status, serverMessage, serverCode, upgradeUrl);
   }
 
-  const result = (await resp.json()) as UploadResult;
+  const result = (await resp.json()) as Partial<UploadResult>;
   // An API from before source archives answers without the digest and size of
   // the archive it stored: it caps uploads at 64 MiB and rebuilds them as a git
   // commit, which can drop files a .loopscaleignore re-included. Stop before a
   // build starts from a tree other than the one packed here.
   if (typeof result.source_digest !== 'string' || !/^[0-9a-f]{64}$/.test(result.source_digest) ||
-      typeof result.source_size !== 'number') {
+      result.source_size === undefined) {
     throw new ApiError(
       `The LoopScale API at ${baseURL} does not take source archives yet: it did not confirm the archive it stored, ` +
         'so no build was started. Update the platform, or deploy with a CLI older than this one.',
@@ -151,5 +151,20 @@ export async function uploadSource(
       'API_INCOMPATIBLE',
     );
   }
-  return result;
+  // The reference a deploy names is ch-<digest> of the stored archive, and the
+  // size a count of its bytes. The digest is not compared with the archive
+  // packed here: the platform stores the archive it rewrites in canonical form.
+  if (result.commit_sha !== `ch-${result.source_digest}` ||
+      typeof result.source_size !== 'number' || !Number.isSafeInteger(result.source_size) || result.source_size <= 0 ||
+      !Array.isArray(result.apps)) {
+    throw new ApiError(
+      `The LoopScale API at ${baseURL} answered the upload with a reference (${String(result.commit_sha)}), ` +
+        `size (${String(result.source_size)}) or app list that does not describe the archive it stored ` +
+        `(sha256 ${result.source_digest}), so no build was started. Report it to the platform's operators.`,
+      1,
+      resp.status,
+      'API_INCOMPATIBLE',
+    );
+  }
+  return { ...result, commit_sha: result.commit_sha, apps: result.apps, source_digest: result.source_digest, source_size: result.source_size };
 }
