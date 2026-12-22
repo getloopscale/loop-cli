@@ -11,7 +11,8 @@ import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts }
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
-import { sensitiveFilesIn, type SourceProvenance } from '../adapters/source-tree';
+import { sensitiveFilesIn, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
+import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -129,8 +130,14 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, 'Not authenticated. Run: loopscale login', 4, 'AUTH_REQUIRED');
     }
 
-    // 3. Find loopscale.yaml
-    const yamlResult = this.deps.findLoopScaleYaml();
+    // 3. Find loopscale.yaml. Finding it reads the repository the command runs in;
+    // a repository git cannot read is a failure to name the source, not a timeout.
+    let yamlResult: LoopScaleYamlResult | null;
+    try {
+      yamlResult = this.deps.findLoopScaleYaml();
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to find the project to deploy. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
     if (!yamlResult) {
       return exitWithError(this.deps, opts, 'No loopscale.yaml found. Run: loopscale init', 1, 'MISSING_CONFIG');
     }
@@ -363,12 +370,13 @@ export class DeployCommand {
     }
 
     // 9. One selection of files: the warning below inspects what the archive holds.
-    let files: string[];
+    let selection: SourceSelection;
     try {
-      files = this.deps.selectSourceFiles(root);
+      selection = this.deps.selectSource(root);
     } catch (err) {
       return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
     }
+    const { files } = selection;
     if (files.length === 0) {
       return exitWithError(this.deps, opts, `No files to deploy under ${root}. Check .gitignore and .loopscaleignore.`, 1, 'SOURCE_ID_FAILED');
     }
@@ -384,7 +392,7 @@ export class DeployCommand {
     // 9b. The provenance describes the bytes packed, not the disk after the pack.
     let provenance: SourceProvenance;
     try {
-      provenance = await this.deps.getSourceProvenance(root, files, bundlePath);
+      provenance = await this.deps.getSourceProvenance(root, selection, bundlePath);
     } catch (err) {
       this.deps.cleanupFile(bundlePath);
       return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');

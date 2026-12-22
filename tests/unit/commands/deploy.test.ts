@@ -4,6 +4,12 @@
 import * as fs from 'fs';
 import { DeployCommand, DeployDeps } from '../../../src/commands/deploy';
 import { ApiError } from '../../../src/api/client';
+import type { SourceSelection } from '../../../src/adapters/source-tree';
+
+/** A selection of files whose rules leave nothing else out. */
+function selectionOf(files: string[]): SourceSelection {
+  return { files, excludes: () => false };
+}
 
 interface SSEEvent {
   type: string;
@@ -26,7 +32,7 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     // Plan v1.1 T1.2 — services.json discovery for upload payload.
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
     hasLockfile: jest.fn().mockReturnValue(true),
-    selectSourceFiles: jest.fn().mockReturnValue(['package.json', 'src/index.js']),
+    selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
     createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api', 'web'] }),
@@ -72,8 +78,8 @@ describe('DeployCommand', () => {
 
       expect(deps.getToken).toHaveBeenCalled();
       expect(deps.findLoopScaleYaml).toHaveBeenCalled();
-      expect(deps.selectSourceFiles).toHaveBeenCalledWith('/project');
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js'], '/tmp/bundle.bundle');
+      expect(deps.selectSource).toHaveBeenCalledWith('/project');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, '/tmp/bundle.bundle');
       expect(deps.createSourceBundle).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js']);
       expect(deps.uploadSource).toHaveBeenCalled();
       expect(deps.submitBuild).toHaveBeenCalled();
@@ -267,7 +273,7 @@ describe('DeployCommand', () => {
       await cmd.execute({});
 
       expect(deps.findLoopScaleYaml).not.toHaveBeenCalled();
-      expect(deps.selectSourceFiles).not.toHaveBeenCalled();
+      expect(deps.selectSource).not.toHaveBeenCalled();
       expect(deps.createSourceBundle).not.toHaveBeenCalled();
     });
 
@@ -284,7 +290,7 @@ describe('DeployCommand', () => {
       expect(errOutput).toContain('Not authenticated');
       expect(errOutput).toContain('loopscale login');
       expect(deps.findLoopScaleYaml).not.toHaveBeenCalled();
-      expect(deps.selectSourceFiles).not.toHaveBeenCalled();
+      expect(deps.selectSource).not.toHaveBeenCalled();
     });
 
     it('should exit 4 when token is undefined', async () => {
@@ -1259,7 +1265,7 @@ describe('DeployCommand', () => {
       expect(output(deps)).toContain(
         'Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.',
       );
-      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', ['package.json', 'src/index.js'], '/tmp/bundle.bundle');
+      expect(deps.getSourceProvenance).toHaveBeenCalledWith('/project', (deps.selectSource as jest.Mock).mock.results[0].value, '/tmp/bundle.bundle');
     });
 
     // The provenance reads the archive, so it runs on the packed bytes; when it
@@ -1288,7 +1294,7 @@ describe('DeployCommand', () => {
     });
 
     it('warns about sensitive files among the files it packs', async () => {
-      const deps = createMockDeps({ selectSourceFiles: jest.fn().mockReturnValue(['index.js', 'certs/server.pem']) });
+      const deps = createMockDeps({ selectSource: jest.fn().mockReturnValue(selectionOf(['index.js', 'certs/server.pem'])) });
       await new DeployCommand(deps).execute({});
 
       expect(output(deps)).toContain('Warning: Potentially sensitive files detected: certs/server.pem');
@@ -1306,7 +1312,7 @@ describe('DeployCommand', () => {
 
       expect(deps.findServicesJson).toHaveBeenCalledWith('/work/monorepo/shop', undefined);
       expect(deps.hasLockfile).toHaveBeenCalledWith('/work/monorepo/shop');
-      expect(deps.selectSourceFiles).toHaveBeenCalledWith('/work/monorepo/shop');
+      expect(deps.selectSource).toHaveBeenCalledWith('/work/monorepo/shop');
       expect(deps.createSourceBundle).toHaveBeenCalledWith('/work/monorepo/shop', ['package.json', 'src/index.js']);
     });
 
@@ -1319,7 +1325,7 @@ describe('DeployCommand', () => {
     });
 
     it('refuses a project with no file to upload', async () => {
-      const deps = createMockDeps({ selectSourceFiles: jest.fn().mockReturnValue([]) });
+      const deps = createMockDeps({ selectSource: jest.fn().mockReturnValue(selectionOf([])) });
       const exitCode = await new DeployCommand(deps).execute({});
 
       expect(exitCode).toBe(1);
@@ -1403,6 +1409,25 @@ describe('DeployCommand', () => {
       const parsed = JSON.parse(output);
       expect(parsed).toEqual({ code: 'MISSING_CONFIG', error: 'No loopscale.yaml found. Run: loopscale init', exit_code: 1 });
       expect(deps.writeError).not.toHaveBeenCalled();
+    });
+
+    // Finding the descriptor reads the repository; a repository git cannot read
+    // is a failure to name the source, with its own code, not a timeout.
+    it('reports a repository it cannot read as SOURCE_ID_FAILED, exit code 1', async () => {
+      const deps = createMockDeps({
+        findLoopScaleYaml: jest.fn(() => { throw new Error('fatal: not a git repository: /work/gone/.git'); }),
+      });
+      const cmd = new DeployCommand(deps);
+
+      const exitCode = await cmd.execute({ json: true });
+
+      expect(exitCode).toBe(1);
+      const output = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('');
+      const parsed = JSON.parse(output);
+      expect(parsed.code).toBe('SOURCE_ID_FAILED');
+      expect(parsed.exit_code).toBe(1);
+      expect(parsed.error).toContain('not a git repository: /work/gone/.git');
+      expect(deps.createSourceBundle).not.toHaveBeenCalled();
     });
 
     it('should output JSON when --json and no apps in loopscale.yaml', async () => {

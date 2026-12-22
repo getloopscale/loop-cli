@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
-import type { SourceProvenance } from '../adapters/source-tree';
+import type { SourceProvenance, SourceSelection } from '../adapters/source-tree';
 
 export interface UploadResult {
   /** The reference the platform keeps the source under (ch-<digest>); a deploy names it. */
@@ -109,10 +109,10 @@ export interface DeployDeps {
   findServicesJson?: (root: string, overridePath?: string) => { path: string } | null;
   /** Whether root, the directory of the descriptor, holds a lockfile. */
   hasLockfile: (root: string) => boolean;
-  /** The files a deploy of root uploads (adapters/source-tree): the one selection every step uses. */
-  selectSourceFiles: (root: string) => string[];
-  /** The commit checked out under root and whether the archive packed from files differs from it. */
-  getSourceProvenance: (root: string, files: string[], archive: string) => Promise<SourceProvenance>;
+  /** What a deploy of root uploads (adapters/source-tree): the one selection every step uses. */
+  selectSource: (root: string) => SourceSelection;
+  /** The commit checked out under root and whether the archive packed from the selection differs from it. */
+  getSourceProvenance: (root: string, selection: SourceSelection, archive: string) => Promise<SourceProvenance>;
   /** Packs the selected files of root as a tar.gz and returns the temporary file's path. */
   createSourceBundle: (root: string, files: string[]) => Promise<string>;
   uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) => Promise<UploadResult>;

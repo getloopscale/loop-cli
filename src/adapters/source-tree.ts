@@ -31,7 +31,7 @@ const DEFAULT_IGNORE_PATTERNS = [
  * the case of its name, the repository's core.ignorecase or a rule that
  * re-includes it. It holds the secrets a deploy sets through the platform.
  */
-const ENV_FILE = /^\.env(\..+)?$/i;
+const ENV_FILE = /^\.env(\..*)?$/i;
 
 /** File names that suggest a credential, whatever their case. */
 const SENSITIVE_PATTERNS = [
@@ -53,9 +53,13 @@ function gitMissing(err: GitError): boolean {
   return err.code === 'ENOENT';
 }
 
-/** root is not in a git repository. */
+/**
+ * root is not in a git repository: git looked up every parent and found none.
+ * A .git that points at a repository that is not there is not that, and fails.
+ */
 const notARepository: ExpectedAbsence = (err) =>
-  gitMissing(err) || (err.status === 128 && String(err.stderr ?? '').includes('not a git repository'));
+  gitMissing(err) || (err.status === 128
+    && /not a git repository \(or any (of the parent directories|parent up to mount point)/.test(String(err.stderr ?? '')));
 
 /** A file that does not exist; any other failure to read it is thrown. */
 function readIfPresent(file: string): string | null {
@@ -142,7 +146,7 @@ function repositoryOf(root: string): Repository | null {
   if (shown === null) return null;
   const top = fs.realpathSync(shown);
   const fromTop = path.relative(top, fs.realpathSync(root));
-  if (fromTop.startsWith('..') || path.isAbsolute(fromTop)) return null;
+  if (fromTop === '..' || fromTop.startsWith(`..${path.sep}`) || path.isAbsolute(fromTop)) return null;
   return {
     top,
     fromTop: fromTop.split(path.sep).join('/'),
@@ -177,6 +181,8 @@ class SourceRules {
   private readonly base: IgnoreLevel[];
   private readonly ignorecase: boolean;
   private readonly byDir = new Map<string, IgnoreLevel[]>();
+  /** Once the selection is made, no ignore file is read again. */
+  private frozen = false;
 
   constructor(private readonly root: string) {
     const repo = repositoryOf(root);
@@ -200,12 +206,19 @@ class SourceRules {
     const known = this.byDir.get(dir);
     if (known) return known;
     const parent = dir === '' ? this.base : this.levelsOf(path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir));
-    const rules = rulesIn(path.join(this.root, ...dir.split('/').filter(Boolean)), IGNORE_FILES, this.ignorecase);
+    // A directory the selection did not read had no ignore file then: it did
+    // not exist, or a rule above it already left it out.
+    const rules = this.frozen ? null : rulesIn(path.join(this.root, ...dir.split('/').filter(Boolean)), IGNORE_FILES, this.ignorecase);
     const levels = rules
       ? [...parent, { rules, pathOf: dir === '' ? (rel: string) => rel : (rel: string) => (rel.startsWith(`${dir}/`) ? rel.slice(dir.length + 1) : null) }]
       : parent;
     this.byDir.set(dir, levels);
     return levels;
+  }
+
+  /** Keeps the rules read so far as the only ones: nothing on disk is read again. */
+  freeze(): void {
+    this.frozen = true;
   }
 
   /** Whether rel, or a directory above it, is left out of the upload. */
@@ -238,8 +251,19 @@ function matches(levels: IgnoreLevel[], rel: string, isDir: boolean): boolean {
   return out;
 }
 
-/** The files a deploy of root uploads, relative to root with forward slashes, sorted. */
-export function selectSourceFiles(root: string): string[] {
+/**
+ * What a deploy of root uploads: the files, relative to root with forward
+ * slashes, sorted, and the decision the rules made, as they were when the
+ * files were selected. A rule changed on disk afterwards changes neither.
+ */
+export interface SourceSelection {
+  readonly files: string[];
+  /** Whether the rules read for the selection leave rel, a file, out. */
+  excludes(rel: string): boolean;
+}
+
+/** Selects the files a deploy of root uploads. */
+export function selectSource(root: string): SourceSelection {
   const rules = new SourceRules(root);
   const files: string[] = [];
   const walk = (dir: string): void => {
@@ -256,7 +280,8 @@ export function selectSourceFiles(root: string): string[] {
     }
   };
   walk(root);
-  return files.sort();
+  rules.freeze();
+  return { files: files.sort(), excludes: (rel) => rules.excluded(rel, false) };
 }
 
 /** The selected files whose name suggests a credential. */
@@ -264,7 +289,7 @@ export function sensitiveFilesIn(files: string[]): string[] {
   return files.filter((f) => SENSITIVE_PATTERNS.some((p) => p.test(path.posix.basename(f))));
 }
 
-/** Packs files (from selectSourceFiles) as a tar.gz in a temporary file and returns its path. */
+/** Packs the files of a selection (selectSource) as a tar.gz in a temporary file and returns its path. */
 export async function createSourceArchive(root: string, files: string[]): Promise<string> {
   const archive = path.join(os.tmpdir(), `loopscale-source-${crypto.randomUUID()}.tar.gz`);
   if (files.length === 0) {
@@ -283,6 +308,15 @@ export async function createSourceArchive(root: string, files: string[]): Promis
   return archive;
 }
 
+/** The hash git names its objects with in a repository: sha1, or sha256 for a repository made with --object-format=sha256. */
+type ObjectFormat = 'sha1' | 'sha256';
+
+function objectFormatOf(root: string): ObjectFormat {
+  const format = gitIn(root, ['rev-parse', '--show-object-format']);
+  if (format !== 'sha1' && format !== 'sha256') throw new Error(`git names objects with ${format}, which this CLI does not know`);
+  return format;
+}
+
 /** A file of an archive: git's blob id of its bytes and whether it is executable. */
 interface PackedFile {
   blob: string;
@@ -290,14 +324,14 @@ interface PackedFile {
 }
 
 /** The files of an archive from createSourceArchive, by path relative to the deploy root. */
-async function packedFiles(archive: string): Promise<Map<string, PackedFile>> {
+async function packedFiles(archive: string, format: ObjectFormat): Promise<Map<string, PackedFile>> {
   const files = new Map<string, PackedFile>();
   await tar.t({
     file: archive,
     // tar awaits the promise before it reads the next entry.
     onReadEntry: async (entry) => {
       const bytes = await entry.bytes();
-      const blob = crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+      const blob = crypto.createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
       files.set(entry.path.replace(/^\.\//, ''), { blob, executable: ((entry.mode ?? 0) & 0o111) !== 0 });
     },
   });
@@ -323,32 +357,32 @@ function committedFiles(root: string, commit: string): Map<string, CommittedFile
 
 /**
  * The commit checked out under root and whether the archive a deploy uploads
- * (createSourceArchive of files, the selection) differs from it. The commit is
+ * (createSourceArchive of the selection's files) differs from it. The commit is
  * resolved once and every comparison reads its tree: a packed file the commit
  * does not have, or has with other bytes or another executable bit, or a file
  * of the commit under root that the rules would upload and the archive lacks
  * (deleted, or not a regular file). The bytes compared are the archive's, so
  * neither git's index flags (assume-unchanged, core.fileMode) nor a change on
- * disk after the pack decide it. What the rules leave out changes nothing. A
+ * disk after the pack decide it. What the rules leave out changes nothing, as
+ * the selection decided it: no rule is read again after the pack. Blob ids use
+ * the repository's object format, SHA-1 or SHA-256. A
  * submodule's files are not in the commit, so a project with one is reported
  * modified. Outside a git repository, or in one with no commit yet, there is no
  * commit and nothing to differ from.
  */
-export async function getSourceProvenance(root: string, files: string[], archive: string): Promise<SourceProvenance> {
+export async function getSourceProvenance(root: string, selection: SourceSelection, archive: string): Promise<SourceProvenance> {
   // --verify -q exits 1, silently, when HEAD names no commit yet.
   const commit = gitUnless(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'],
     (err) => notARepository(err) || err.status === 1);
   if (commit === null) return { commit: null, treeModified: false };
-  const packed = await packedFiles(archive);
+  const packed = await packedFiles(archive, objectFormatOf(root));
   const committed = committedFiles(root, commit);
-  const selected = new Set(files);
-  const rules = new SourceRules(root);
   const treeModified = [...packed].some(([name, file]) => {
     const was = committed.get(name);
     return was === undefined || was.object !== file.blob || (was.mode === '100755') !== file.executable;
   })
-    || packed.size !== selected.size
-    || [...committed.keys()].some((f) => !packed.has(f) && !rules.excluded(f, false));
+    || packed.size !== new Set(selection.files).size
+    || [...committed.keys()].some((f) => !packed.has(f) && !selection.excludes(f));
   return { commit, treeModified };
 }
 

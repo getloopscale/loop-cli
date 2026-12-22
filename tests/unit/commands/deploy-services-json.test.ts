@@ -9,6 +9,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { DeployCommand } from '../../../src/commands/deploy';
 import type { DeployDeps } from '../../../src/commands/deploy-types';
+import type { SourceSelection } from '../../../src/adapters/source-tree';
+
+/** A selection of files whose rules leave nothing else out. */
+function selectionOf(files: string[]): SourceSelection {
+  return { files, excludes: () => false };
+}
 
 interface SSEEvent {
   type: string;
@@ -29,7 +35,7 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
     }),
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
     hasLockfile: jest.fn().mockReturnValue(true),
-    selectSourceFiles: jest.fn().mockReturnValue(['package.json', 'src/index.js']),
+    selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
     getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
     createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api'] }),
@@ -159,7 +165,7 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
       getToken: () => null,
       findLoopScaleYaml: () => null,
       hasLockfile: () => false,
-      selectSourceFiles: () => [],
+      selectSource: () => selectionOf([]),
       getSourceProvenance: async () => ({ commit: null, treeModified: false }),
       createSourceBundle: async () => '/tmp/bundle',
       uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),

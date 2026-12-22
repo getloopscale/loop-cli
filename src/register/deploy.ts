@@ -15,7 +15,7 @@ import { PromoteCommand } from '../commands/promote';
 import { CancelCommand } from '../commands/cancel';
 import { API_REQUEST_TIMEOUT_MS, DEPLOY_TIMEOUT_MS } from '../config/constants';
 import { hasLockfile, getGitRoot } from '../adapters/git';
-import { createSourceArchive, findDeployDescriptor, getSourceProvenance, selectSourceFiles, type SourceProvenance } from '../adapters/source-tree';
+import { createSourceArchive, findDeployDescriptor, getSourceProvenance, selectSource, type SourceProvenance } from '../adapters/source-tree';
 import { findLoopScaleYaml } from '../adapters/loopscale-yaml';
 import { findServicesJson } from '../adapters/services-json';
 import { cleanupFile } from '../adapters/source-bundle';
@@ -64,7 +64,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
         findServicesJson: (root: string, overridePath?: string) =>
           findServicesJson(root, root, overridePath ? path.resolve(process.cwd(), overridePath) : overridePath),
         hasLockfile,
-        selectSourceFiles,
+        selectSource,
         getSourceProvenance,
         createSourceBundle: createSourceArchive,
         uploadSource: (bundlePath: string, servicesJsonPath: string, provenance: SourceProvenance) =>
