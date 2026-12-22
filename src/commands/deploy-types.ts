@@ -2,10 +2,20 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
+import type { SourceArchive, SourceProvenance, SourceSelection } from '../adapters/source-tree';
 
 export interface UploadResult {
+  /** The reference the platform keeps the source under (ch-<digest>); a deploy names it. */
   commit_sha: string;
   apps: string[];
+  /** The commit the source was taken from, as the upload sent it. */
+  source_commit?: string;
+  /** Whether the source differed from that commit. */
+  source_tree_modified?: boolean;
+  /** The sha256 of the archive the platform stored; commit_sha is ch-<this>. uploadSource refuses an answer without it. */
+  source_digest: string;
+  /** The size in bytes of that archive, a positive safe integer. */
+  source_size: number;
 }
 
 // B15 (MEET-2026-04-23-059): scaling config sent to API.
@@ -100,18 +110,22 @@ export interface DeployDeps {
    * registration site. `overridePath` is the value of the `--services-json`
    * CLI flag (EC-4 absorbed).
    */
-  findServicesJson?: (overridePath?: string) => { path: string } | null;
-  hasGitRepo: () => boolean;
-  hasUncommittedChanges: () => boolean;
-  hasLockfile: () => boolean;
-  getSourceIdentifier: () => string;
-  createSourceBundle: () => Promise<string>;
-  checkSensitiveFiles?: () => string[];
-  uploadSource: (bundlePath: string, servicesJsonPath: string) => Promise<UploadResult>;
+  findServicesJson?: (root: string, overridePath?: string) => { path: string } | null;
+  /** Whether root, the directory of the descriptor, holds a lockfile. */
+  hasLockfile: (root: string) => boolean;
+  /** What a deploy of root uploads (adapters/source-tree): the one selection every step uses. */
+  selectSource: (root: string) => SourceSelection;
+  /** The commit checked out under root and whether the archive packed from the selection differs from it. */
+  getSourceProvenance: (root: string, selection: SourceSelection, archive: SourceArchive) => Promise<SourceProvenance>;
+  /** Packs the selected files of root as a tar.gz in a private temporary directory; the caller disposes of it. */
+  createSourceBundle: (root: string, files: string[]) => Promise<SourceArchive>;
+  /** Reads a services.json file; the deploy reads it once. */
+  readServicesJson: (filePath: string) => Buffer;
+  /** Uploads the archive at bundlePath with the services.json bytes the deploy read. */
+  uploadSource: (bundlePath: string, servicesJson: Buffer, provenance: SourceProvenance) => Promise<UploadResult>;
   submitBuild: (input: SubmitBuildInput) => Promise<SubmitBuildResult>;
   connectSSE: (buildId: string, onEvent: (event: SSEEvent) => void) => SSEConnection;
   getSecrets: (project: string, environment: string) => Promise<string[]>;
-  cleanupFile: (filePath: string) => void;
   generateIdempotencyKey: (commitSha: string, project: string, environment: string, apps: string[]) => string;
   /** Check build state as fallback when SSE stream breaks. */
   getBuildStatus?: (buildId: string) => Promise<BuildStatus>;

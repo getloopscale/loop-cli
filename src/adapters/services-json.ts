@@ -22,6 +22,14 @@ const SERVICES_JSON_RELATIVES: readonly string[] = ['.loopzero'].map((dir) =>
 );
 
 /**
+ * The paths under dir where discovery looks for a manifest. A deploy that found
+ * none there records them, and refuses an archive that holds one of them.
+ */
+export function servicesJsonCandidates(dir: string): string[] {
+  return SERVICES_JSON_RELATIVES.map((relative) => path.join(dir, relative));
+}
+
+/**
  * Thrown when `--services-json <path>` was supplied but the target file does
  * not exist. Distinct from "no services.json discovered" because the user
  * explicitly pointed at a path that must resolve.

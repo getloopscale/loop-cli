@@ -51,11 +51,26 @@ export const DESCRIPTOR_FILE_NAME = 'loopscale.yaml';
  */
 export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml'];
 
+/**
+ * The paths, beside the descriptor at descriptorPath, of the names read before it. The
+ * platform reads the first name the archive holds, so a deploy that read a lower one
+ * refuses an archive holding any of these.
+ */
+export function descriptorsAbove(descriptorPath: string): string[] {
+  const index = DESCRIPTOR_FILE_NAMES.indexOf(path.basename(descriptorPath));
+  if (index < 0) {
+    throw new Error(`${descriptorPath} is not a descriptor: the names are ${DESCRIPTOR_FILE_NAMES.join(', ')}`);
+  }
+  return DESCRIPTOR_FILE_NAMES.slice(0, index).map((name) => path.join(path.dirname(descriptorPath), name));
+}
+
 export interface LoopScaleYamlResult {
   path: string;
   /** Base name of `path`: which of DESCRIPTOR_FILE_NAMES was read. */
   fileName: string;
   content: LoopScaleYaml;
+  /** The bytes content was parsed from, when it was read from a file. */
+  bytes?: Buffer;
   parseError?: string;
 }
 
@@ -184,13 +199,14 @@ export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlRe
     const fileName = DESCRIPTOR_FILE_NAMES.find((name) => fs.existsSync(path.join(dir, name)));
     if (fileName) {
       const candidate = path.join(dir, fileName);
-      const raw = fs.readFileSync(candidate, 'utf-8');
+      // Read once: what is parsed is what a deploy checks against its archive.
+      const bytes = fs.readFileSync(candidate);
       try {
-        const content = parseLoopScaleYaml(raw);
-        return { path: candidate, fileName, content };
+        const content = parseLoopScaleYaml(bytes.toString('utf-8'));
+        return { path: candidate, fileName, content, bytes };
       } catch (e) {
         const parseError = (e as Error).message.replace(DESCRIPTOR_FILE_NAME, fileName);
-        return { path: candidate, fileName, content: { project: '', apps: {} }, parseError };
+        return { path: candidate, fileName, content: { project: '', apps: {} }, bytes, parseError };
       }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {

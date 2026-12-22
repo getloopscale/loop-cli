@@ -41,7 +41,7 @@ function mockFsReads(): void {
   });
 }
 
-function jsonResponse(status: number, body: Record<string, unknown>): Response {
+function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -63,19 +63,57 @@ function textResponse(status: number, text: string): Response {
   } as unknown as Response;
 }
 
+const NO_COMMIT = { commit: null, treeModified: false };
+const MANIFEST = Buffer.from('{"version":2,"services":[]}');
+
+/** The digest of an archive the API stored, and the reference it keeps it under. */
+const STORED_DIGEST = 'd'.repeat(64);
+const STORED_REF = `ch-${STORED_DIGEST}`;
+
 describe('uploadSource', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     mockFsReads();
   });
 
+  // The commit travels as provenance beside the archive, apart from the source's
+  // identity, which the platform takes from the archive's content. The API reads
+  // the parts in order, so both come before the bundle.
+  describe('provenance', () => {
+    async function sentParts(provenance: { commit: string | null; treeModified: boolean }): Promise<[string, string][]> {
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api'], source_digest: STORED_DIGEST, source_size: 10 })
+      );
+      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, provenance);
+      const body = (fetchSpy.mock.calls[0][1] as RequestInit).body as FormData;
+      return [...body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'file']);
+    }
+
+    it('sends the commit and whether the tree was modified before the bundle', async () => {
+      const commit = 'a'.repeat(40);
+      expect(await sentParts({ commit, treeModified: true })).toEqual([
+        ['services_json', 'file'],
+        ['source_commit', commit],
+        ['source_tree_modified', 'true'],
+        ['bundle', 'file'],
+      ]);
+    });
+
+    it('sends no provenance for a source that has no commit', async () => {
+      expect(await sentParts(NO_COMMIT)).toEqual([
+        ['services_json', 'file'],
+        ['bundle', 'file'],
+      ]);
+    });
+  });
+
   describe('F-01: timeout when API unreachable', () => {
     it('should pass AbortSignal.timeout to fetch', async () => {
       const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api'] })
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api'], source_digest: STORED_DIGEST, source_size: 10 })
       );
 
-      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+      await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
 
       const callArgs = fetchSpy.mock.calls[0];
       const init = callArgs[1] as RequestInit;
@@ -87,11 +125,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(timeoutError);
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -105,11 +143,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(connError);
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -121,11 +159,11 @@ describe('uploadSource', () => {
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network error'));
 
       await expect(
-        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml')
+        uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT)
       ).rejects.toThrow(ApiError);
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
@@ -143,7 +181,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -166,7 +204,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -183,7 +221,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -202,7 +240,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -219,7 +257,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -237,7 +275,7 @@ describe('uploadSource', () => {
       );
 
       try {
-        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('Should have thrown');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -253,15 +291,80 @@ describe('uploadSource', () => {
   describe('success path', () => {
     it('should return parsed response on success', async () => {
       jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-        jsonResponse(200, { commit_sha: 'abc123', apps: ['api', 'web'] })
+        jsonResponse(200, { commit_sha: STORED_REF, apps: ['api', 'web'], source_digest: STORED_DIGEST, source_size: 10 })
       );
 
       const result = await uploadSource(
-        'http://localhost:3001', 'token', '/tmp/b.bundle', '/proj/loopscale.yaml'
+        'http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT
       );
 
-      expect(result).toEqual({ commit_sha: 'abc123', apps: ['api', 'web'] });
+      expect(result).toEqual({ commit_sha: STORED_REF, apps: ['api', 'web'], source_digest: STORED_DIGEST, source_size: 10 });
     });
+  });
+
+  // An API from before tar archives stores the upload its own way: it caps it
+  // at 64 MiB and rebuilds it as a git commit, which can drop files a
+  // .loopscaleignore re-included. It answers without the digest and size of a
+  // stored archive, and the deploy stops there, before any build starts.
+  describe('an API that predates source archives', () => {
+    it.each([
+      ['no digest and no size', { commit_sha: 'abc123', apps: ['api'] }],
+      ['a digest that is not sha256', { commit_sha: 'abc123', apps: ['api'], source_digest: 'abc', source_size: 10 }],
+      ['no size', { commit_sha: 'abc123', apps: ['api'], source_digest: 'd'.repeat(64) }],
+    ])('is refused when its answer has %s', async (_case, body) => {
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, body));
+
+      const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
+
+      await expect(refused).rejects.toBeInstanceOf(ApiError);
+      await expect(refused).rejects.toMatchObject({
+        code: 'API_INCOMPATIBLE',
+        message: expect.stringContaining('http://localhost:3001'),
+      });
+    });
+  });
+
+  // The reference a deploy names is ch-<digest> of the archive the API stored.
+  // An answer whose reference names another archive, or whose size is not a
+  // byte count, contradicts itself: no build starts from it.
+  describe('an answer that contradicts itself', () => {
+    it.each([
+      ['a reference to another archive', { commit_sha: `ch-${'e'.repeat(64)}`, source_size: 10 }],
+      ['a reference that is not ch-<digest>', { commit_sha: 'abc123', source_size: 10 }],
+      ['the bare digest as the reference', { commit_sha: STORED_DIGEST, source_size: 10 }],
+      ['a negative size', { commit_sha: STORED_REF, source_size: -1 }],
+      ['a size of zero', { commit_sha: STORED_REF, source_size: 0 }],
+      ['a fractional size', { commit_sha: STORED_REF, source_size: 10.5 }],
+      ['a size past the safe integers', { commit_sha: STORED_REF, source_size: 2 ** 53 }],
+      ['a size as text', { commit_sha: STORED_REF, source_size: '10' }],
+      ['no app list', { commit_sha: STORED_REF, source_size: 10, apps: undefined }],
+      ['an app that is null', { commit_sha: STORED_REF, source_size: 10, apps: ['api', null] }],
+      ['an app that is a number', { commit_sha: STORED_REF, source_size: 10, apps: [1] }],
+      ['an app that is an object', { commit_sha: STORED_REF, source_size: 10, apps: [{ name: 'api' }] }],
+    ])('is refused when it has %s', async (_case, fields) => {
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        jsonResponse(200, { apps: ['api'], source_digest: STORED_DIGEST, ...fields }),
+      );
+
+      const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.tar.gz', MANIFEST, NO_COMMIT);
+
+      await expect(refused).rejects.toBeInstanceOf(ApiError);
+      await expect(refused).rejects.toMatchObject({ code: 'API_INCOMPATIBLE' });
+    });
+  });
+
+  // An answer that is not an object is no description of a stored archive: it is
+  // refused as an incompatible API, not read as one.
+  describe('an answer that is not an object', () => {
+    it.each([['null', null], ['a list', []], ['a string', 'ok'], ['a number', 1]])(
+      'is refused when it is %s', async (_case, body) => {
+        jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, body));
+
+        const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.tar.gz', MANIFEST, NO_COMMIT);
+
+        await expect(refused).rejects.toBeInstanceOf(ApiError);
+        await expect(refused).rejects.toMatchObject({ code: 'API_INCOMPATIBLE' });
+      });
   });
 
   // Plan v1.2 T5.1 (M4) — verify each catch branch preserves the underlying
@@ -271,7 +374,7 @@ describe('uploadSource', () => {
       const originalErr = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -286,7 +389,7 @@ describe('uploadSource', () => {
       });
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);
@@ -299,7 +402,7 @@ describe('uploadSource', () => {
       const originalErr = new Error('something exploded');
       jest.spyOn(globalThis, 'fetch').mockRejectedValue(originalErr);
       try {
-        await uploadSource('http://x', 't', '/tmp/b.bundle', '/proj/loopscale.yaml');
+        await uploadSource('http://x', 't', '/tmp/b.bundle', MANIFEST, NO_COMMIT);
         fail('expected throw');
       } catch (err) {
         expect(err).toBeInstanceOf(ApiError);

@@ -4,11 +4,25 @@
 // Plan v1.1 T1.2 (loopscale-cli-vercel-like-ux) — deploy command consumes
 // findServicesJson for the upload payload (NOT findLoopScaleYaml).
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { DeployCommand } from '../../../src/commands/deploy';
 import type { DeployDeps } from '../../../src/commands/deploy-types';
+import { ApiError } from '../../../src/api/client';
+import type { SourceSelection } from '../../../src/adapters/source-tree';
+
+/** The entry an archive holds for bytes: git's blob hashes, as the pack records them. */
+function packedFile(bytes: Buffer): { sha1: string; sha256: string; executable: boolean } {
+  const blob = (algorithm: string) => crypto.createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  return { sha1: blob('sha1'), sha256: blob('sha256'), executable: false };
+}
+
+/** A selection of files whose rules leave nothing else out. */
+function selectionOf(files: string[]): SourceSelection {
+  return { files, excludes: () => false };
+}
 
 interface SSEEvent {
   type: string;
@@ -28,11 +42,12 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       },
     }),
     findServicesJson: jest.fn().mockReturnValue({ path: '/project/.loopscale/services.json' }),
-    hasGitRepo: jest.fn().mockReturnValue(false),
-    hasUncommittedChanges: jest.fn().mockReturnValue(false),
+    // A file on disk is read as it is; the mocks' paths that are not on disk read as an empty manifest.
+    readServicesJson: jest.fn((p: string) => (fs.existsSync(p) ? fs.readFileSync(p) : Buffer.from('{}'))),
     hasLockfile: jest.fn().mockReturnValue(true),
-    getSourceIdentifier: jest.fn().mockReturnValue('abc1234'),
-    createSourceBundle: jest.fn().mockResolvedValue('/tmp/bundle.bundle'),
+    selectSource: jest.fn().mockReturnValue(selectionOf(['package.json', 'src/index.js'])),
+    getSourceProvenance: jest.fn().mockReturnValue({ commit: 'abc1234abc1234abc1234abc1234abc1234abc12', treeModified: false }),
+    createSourceBundle: jest.fn().mockResolvedValue({ path: '/tmp/bundle.bundle', size: 1024, files: new Map(), dispose: () => undefined }),
     uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'abc1234', apps: ['api'] }),
     submitBuild: jest.fn().mockResolvedValue({ build_id: 'b1', deploy_id: 'd1', status: 'queued' }),
     connectSSE: jest.fn().mockImplementation((_buildId: string, onEvent: (e: SSEEvent) => void) => {
@@ -46,7 +61,6 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       return { close: jest.fn() };
     }),
     getSecrets: jest.fn().mockResolvedValue([]),
-    cleanupFile: jest.fn(),
     generateIdempotencyKey: jest.fn().mockReturnValue('k1'),
     writeTo: jest.fn(),
     writeError: jest.fn(),
@@ -56,22 +70,22 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
 }
 
 describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', () => {
-  it('passes the .loopscale/services.json path (NOT loopscale.yaml path) to uploadSource', async () => {
+  it('uploads the bytes of .loopscale/services.json (NOT loopscale.yaml), read once', async () => {
     const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['api'] });
     const deps = createMockDeps({ uploadSource });
     const cmd = new DeployCommand(deps);
     await cmd.execute({ env: 'production', json: true });
 
+    expect(deps.readServicesJson).toHaveBeenCalledWith('/project/.loopscale/services.json');
+    expect(deps.readServicesJson).not.toHaveBeenCalledWith(expect.stringContaining('loopscale.yaml'));
     expect(uploadSource).toHaveBeenCalled();
-    const args = uploadSource.mock.calls[0];
-    expect(args[1]).toBe('/project/.loopscale/services.json');
-    expect(args[1]).not.toContain('loopscale.yaml');
+    expect(uploadSource.mock.calls[0][1]).toBe((deps.readServicesJson as jest.Mock).mock.results[0].value);
   });
 
   it('builds the manifest from the descriptor when the project has no services.json', async () => {
     let uploaded: Record<string, unknown> | null = null;
-    const uploadSource = jest.fn().mockImplementation(async (_bundle: string, manifestPath: string) => {
-      uploaded = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    const uploadSource = jest.fn().mockImplementation(async (_bundle: string, manifest: Buffer) => {
+      uploaded = JSON.parse(manifest.toString('utf-8'));
       return { commit_sha: 'sha', apps: ['web'] };
     });
     const submitBuild = jest.fn().mockResolvedValue({ build_id: 'b1', deploy_id: 'd1', status: 'queued' });
@@ -95,9 +109,141 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     });
     const apps = submitBuild.mock.calls[0][0].apps;
     expect(apps[0]).toMatchObject({ name: 'web', runtime: 'node', start: 'node server.js' });
-    // The generated file does not outlive the deploy.
-    const manifestPath = uploadSource.mock.calls[0][1] as string;
-    expect(fs.existsSync(manifestPath)).toBe(false);
+    // The generated manifest is never written to disk.
+    expect(Buffer.isBuffer(uploadSource.mock.calls[0][1])).toBe(true);
+  });
+
+  // The deploy found no manifest and built one; a manifest that appears where it
+  // looked before the pack would be in the archive while the upload sends the
+  // built one. The deploy refuses instead of uploading two different manifests.
+  it('refuses a services.json that appeared after it built the manifest', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn();
+    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml',
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['.loopzero/services.json', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        files: new Map([['.loopzero/services.json', packed], ['server.js', packed]]),
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('/project/.loopzero/services.json appeared while the deploy read it');
+  });
+
+  // The deploy read loopzero.yaml because there was no loopscale.yaml. A
+  // loopscale.yaml that appears before the pack would be the descriptor the
+  // platform reads from the archive; the deploy refuses instead.
+  it('refuses a higher descriptor that appeared after it read loopzero.yaml', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn();
+    const read = Buffer.from('project: hello\n');
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopzero.yaml', fileName: 'loopzero.yaml', bytes: read,
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['loopscale.yaml', 'loopzero.yaml', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        // The archive holds the loopzero.yaml the deploy read, byte for byte, and
+        // the loopscale.yaml that appeared beside it.
+        files: new Map([
+          ['loopscale.yaml', packedFile(Buffer.from('project: other\n'))],
+          ['loopzero.yaml', packedFile(read)],
+          ['server.js', packedFile(Buffer.from('server'))],
+        ]),
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('/project/loopscale.yaml appeared while the deploy read it');
+  });
+
+  // The other way round is not a conflict: the platform reads loopscale.yaml,
+  // the one the deploy read, whatever lower descriptor sits beside it.
+  it('uploads when a lower descriptor sits beside the loopscale.yaml it read', async () => {
+    const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['web'] });
+    const read = Buffer.from('project: hello\n');
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml', fileName: 'loopscale.yaml', bytes: read,
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['loopscale.yaml', 'loopzero.yaml', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        files: new Map([
+          ['loopscale.yaml', packedFile(read)],
+          ['loopzero.yaml', packedFile(Buffer.from('project: lower\n'))],
+          ['server.js', packedFile(Buffer.from('server'))],
+        ]),
+      }),
+      uploadSource,
+    });
+
+    await new DeployCommand(deps).execute({ env: 'production', json: true });
+
+    expect(uploadSource).toHaveBeenCalled();
+  });
+
+  // The archive is removed after the upload. A removal that fails must not
+  // turn a confirmed upload into a failed deploy: the deploy keeps its outcome
+  // and reports the leftover archive on its own.
+  it('keeps the outcome of a confirmed upload when the archive cannot be removed', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['api'] });
+    const deps = createMockDeps({
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/loopscale-source-x/source.tar.gz', size: 10, files: new Map(),
+        dispose: () => { throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }); },
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(uploadSource).toHaveBeenCalled();
+    expect(exit).toBe(0);
+    const said = writeErrorMessages.join('\n');
+    expect(said).toContain('/tmp/loopscale-source-x/source.tar.gz');
+    expect(said).toContain('EBUSY');
+  });
+
+  it('starts no build when the API predates source archives', async () => {
+    const writeErrorMessages: string[] = [];
+    const submitBuild = jest.fn();
+    const deps = createMockDeps({
+      uploadSource: jest.fn().mockRejectedValue(new ApiError(
+        'The LoopScale API at http://api.test does not take source archives yet', 1, 200, 'API_INCOMPATIBLE')),
+      submitBuild,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(submitBuild).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('does not take source archives yet');
   });
 
   it('says what the descriptor lacks when no manifest can be built from it', async () => {
@@ -134,7 +280,7 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     const deps = createMockDeps({ findServicesJson });
     const cmd = new DeployCommand(deps);
     await cmd.execute({ env: 'production', json: true, servicesJson: '/custom/out/services.json' });
-    expect(findServicesJson).toHaveBeenCalledWith('/custom/out/services.json');
+    expect(findServicesJson).toHaveBeenCalledWith('/project', '/custom/out/services.json');
   });
 
   it('exits with SERVICES_JSON_OVERRIDE_INVALID when override target absent', async () => {
@@ -159,16 +305,15 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
     const depsWithoutFindServicesJson: DeployDeps = {
       getToken: () => null,
       findLoopScaleYaml: () => null,
-      hasGitRepo: () => false,
-      hasUncommittedChanges: () => false,
       hasLockfile: () => false,
-      getSourceIdentifier: () => 'x',
-      createSourceBundle: async () => '/tmp/bundle',
-      uploadSource: async () => ({ commit_sha: '', apps: [] as string[] }),
+      selectSource: () => selectionOf([]),
+      getSourceProvenance: async () => ({ commit: null, treeModified: false }),
+      createSourceBundle: async () => ({ path: '/tmp/bundle', size: 1024, files: new Map(), dispose: () => undefined }),
+      readServicesJson: () => Buffer.from('{}'),
+      uploadSource: async () => ({ commit_sha: `ch-${'d'.repeat(64)}`, apps: [] as string[], source_digest: 'd'.repeat(64), source_size: 10 }),
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
       connectSSE: () => ({ close: () => undefined }),
       getSecrets: async () => [],
-      cleanupFile: () => undefined,
       generateIdempotencyKey: () => '',
       writeTo: () => undefined,
       writeError: () => undefined,
@@ -207,7 +352,6 @@ describe('T3.1a — deploy carries services.json runtime into the build payload'
       }),
       findServicesJson: jest.fn().mockReturnValue({ path: servicesJsonPath }),
       uploadSource: jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: Object.keys(apps) }),
-      hasGitRepo: jest.fn().mockReturnValue(true),
       ...overrides,
     });
   }
@@ -326,8 +470,8 @@ describe('deploy carries each app healthcheck into the build request', () => {
         content: { project: 'hello', apps: { web: { ...descriptorApps.web, healthcheck: '/ready' } } },
       }),
       findServicesJson: jest.fn().mockReturnValue(null),
-      uploadSource: jest.fn().mockImplementation(async (_bundle: string, manifestPath: string) => {
-        uploaded = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      uploadSource: jest.fn().mockImplementation(async (_bundle: string, manifest: Buffer) => {
+        uploaded = JSON.parse(manifest.toString('utf-8'));
         return { commit_sha: 'sha', apps: ['web'] };
       }),
       submitBuild,

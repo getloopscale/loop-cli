@@ -5,15 +5,18 @@ import { DeployRenderer, DeployResult } from '../output/deploy-renderer';
 import {
   DEPLOY_TIMEOUT_MS,
   MAX_BUNDLE_SIZE_BYTES,
+  MAX_SERVICES_JSON_BYTES,
 } from '../config/constants';
 import { normalizeApps } from '../adapters/app-unit';
-import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts } from '../adapters/services-json';
+import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts, servicesJsonCandidates } from '../adapters/services-json';
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
+import { packedDiffers, sensitiveFilesIn, SourceArchiveError, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
+import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
+import { descriptorsAbove } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import type {
@@ -40,12 +43,36 @@ export type { DeployDeps, DeployOptions } from './deploy-types';
 /** Result of validatePrerequisites — carries validated state needed by subsequent phases. */
 interface PrerequisiteResult {
   config: { project: string; apps: Record<string, unknown> };
-  servicesJsonPath: string;
-  /** Set when the manifest was built from the descriptor: a temporary file to remove after the upload. */
-  generatedManifestPath: string | null;
+  /** The directory that holds the descriptor: what the deploy uploads, wherever it runs from. */
+  root: string;
+  /** The descriptor's bytes, as parsed. */
+  descriptor: DescriptorSource;
+  /** The manifest the upload sends. */
+  manifest: ManifestSource;
   environment: string;
   selectedApps: string[];
   appUnits: ReturnType<typeof normalizeApps>;
+}
+
+/**
+ * The descriptor of a deploy: the file read, its bytes, and where the names the
+ * platform reads before it were absent.
+ */
+interface DescriptorSource {
+  path: string;
+  bytes?: Buffer;
+  absentAt: string[];
+}
+
+/**
+ * The services.json of a deploy: its bytes, read once, and the file they came
+ * from, or null for a manifest built from the descriptor.
+ */
+interface ManifestSource {
+  path: string | null;
+  bytes: Buffer;
+  /** For a manifest built from the descriptor: where discovery found none. */
+  absentAt: string[];
 }
 
 /** How often the build is read after the deploy stream ended early. */
@@ -72,12 +99,12 @@ export class DeployCommand {
       return prereqResult;
     }
 
-    const { config, servicesJsonPath, generatedManifestPath, selectedApps, appUnits } = prereqResult;
+    const { config, root, descriptor, manifest, selectedApps, appUnits } = prereqResult;
 
     // Phase 2: Create source bundle and upload (traced)
     const uploadResult = await tracer.startActiveSpan('loopscale.cli.deploy.bundle', async (span) => {
       try {
-        const result = await this.createAndUploadBundle(opts, config, servicesJsonPath);
+        const result = await this.createAndUploadBundle(opts, config, root, descriptor, manifest);
         if (typeof result === 'number') {
           span.setStatus({ code: SpanStatusCode.ERROR, message: `exit ${result}` });
         }
@@ -86,9 +113,6 @@ export class DeployCommand {
         span.setStatus({ code: SpanStatusCode.ERROR, message: String(err) });
         throw err;
       } finally {
-        if (generatedManifestPath !== null) {
-          fs.rmSync(path.dirname(generatedManifestPath), { recursive: true, force: true });
-        }
         span.end();
       }
     });
@@ -126,11 +150,18 @@ export class DeployCommand {
       return exitWithError(this.deps, opts, 'Not authenticated. Run: loopscale login', 4, 'AUTH_REQUIRED');
     }
 
-    // 3. Find loopscale.yaml
-    const yamlResult = this.deps.findLoopScaleYaml();
+    // 3. Find loopscale.yaml. Finding it reads the repository the command runs in;
+    // a repository git cannot read is a failure to name the source, not a timeout.
+    let yamlResult: LoopScaleYamlResult | null;
+    try {
+      yamlResult = this.deps.findLoopScaleYaml();
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to find the project to deploy. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
     if (!yamlResult) {
       return exitWithError(this.deps, opts, 'No loopscale.yaml found. Run: loopscale init', 1, 'MISSING_CONFIG');
     }
+    const root = path.dirname(yamlResult.path);
 
     // 3b. Check for YAML parse errors
     if (yamlResult.parseError) {
@@ -203,27 +234,39 @@ export class DeployCommand {
     }
     let servicesJsonResult: { path: string } | null;
     try {
-      servicesJsonResult = this.deps.findServicesJson(opts.servicesJson);
+      servicesJsonResult = this.deps.findServicesJson(root, opts.servicesJson);
     } catch (err) {
       return exitWithError(this.deps, opts, (err as Error).message, 1, 'SERVICES_JSON_OVERRIDE_INVALID');
     }
     // A project that ships no manifest gets one built from the descriptor: the API
-    // builds each app from its `runtime` and `start`, as it does on a push.
-    let generatedManifestPath: string | null = null;
+    // builds each app from its `runtime` and `start`, as it does on a push. The
+    // manifest's bytes are read once: the apps are derived from them and they are
+    // what the upload sends.
+    let manifest: ManifestSource;
     if (servicesJsonResult === null) {
-      let manifest;
+      let built;
       try {
-        manifest = manifestFromDescriptor(config, selectedApps);
+        built = manifestFromDescriptor(config, selectedApps);
       } catch (err) {
         if (err instanceof DescriptorManifestError) {
           return exitWithError(this.deps, opts, err.message, 1, err.code);
         }
         throw err;
       }
-      generatedManifestPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-manifest-')), 'services.json');
-      fs.writeFileSync(generatedManifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
-      servicesJsonResult = { path: generatedManifestPath };
+      manifest = { path: null, bytes: Buffer.from(JSON.stringify(built, null, 2)), absentAt: servicesJsonCandidates(root) };
+    } else {
+      try {
+        manifest = { path: servicesJsonResult.path, bytes: this.deps.readServicesJson(servicesJsonResult.path), absentAt: [] };
+      } catch (err) {
+        return exitWithError(this.deps, opts, `Failed to read ${servicesJsonResult.path}. ${(err as Error).message}`, 1, 'SERVICES_JSON_UNREADABLE');
+      }
     }
+    if (manifest.bytes.length > MAX_SERVICES_JSON_BYTES) {
+      return exitWithError(this.deps, opts,
+        `services.json is ${manifest.bytes.length} bytes, more than the ${MAX_SERVICES_JSON_BYTES} the platform accepts.`,
+        1, 'SERVICES_JSON_TOO_LARGE');
+    }
+    const generatedManifest = manifest.path === null;
 
     // T3.1a (F-dom-2): the build pipeline dispatches the build strategy on the
     // services.json `runtime` (python|node), not the legacy `framework`. Carry
@@ -232,12 +275,12 @@ export class DeployCommand {
     // failure is non-fatal — the API re-validates services.json on upload, and
     // an empty runtime fails closed clearly at build time (D4).
     try {
-      const servicesJsonContent = fs.readFileSync(servicesJsonResult.path, 'utf-8');
+      const servicesJsonContent = manifest.bytes.toString('utf-8');
       const runtimeByName = parseServicesRuntimes(servicesJsonContent);
       const startByName = parseServicesStarts(servicesJsonContent);
       // A manifest built from the descriptor already carries the descriptor's healthcheck,
       // or /health in its place; reading it back would only turn "none" into "/health".
-      const healthcheckByName = generatedManifestPath === null ? parseServicesHealthchecks(servicesJsonContent) : {};
+      const healthcheckByName = generatedManifest ? {} : parseServicesHealthchecks(servicesJsonContent);
       const unmatched: string[] = [];
       for (const unit of appUnits) {
         const rt = runtimeByName[unit.name];
@@ -285,8 +328,9 @@ export class DeployCommand {
 
     return {
       config,
-      servicesJsonPath: servicesJsonResult.path,
-      generatedManifestPath,
+      root,
+      descriptor: { path: yamlResult.path, bytes: yamlResult.bytes, absentAt: descriptorsAbove(yamlResult.path) },
+      manifest,
       environment,
       selectedApps,
       appUnits,
@@ -341,21 +385,16 @@ export class DeployCommand {
   private async createAndUploadBundle(
     opts: import('./deploy-types').DeployOptions,
     config: { apps: Record<string, unknown> },
-    servicesJsonPath: string,
+    root: string,
+    descriptor: DescriptorSource,
+    manifest: ManifestSource,
   ): Promise<import('./deploy-types').UploadResult | number> {
-    // 8. Warn about uncommitted changes (only relevant for git projects)
-    if (this.deps.hasGitRepo() && this.deps.hasUncommittedChanges()) {
-      if (!opts.json) {
-        this.deps.writeTo('Warning: You have uncommitted changes. Only committed code will be deployed.');
-      }
-    }
-
-    // 8b. Warn about missing lockfile (F-03: fail-fast before upload)
-    if (!this.deps.hasLockfile()) {
+    // 8. Warn about missing lockfile (F-03: fail-fast before upload)
+    if (!this.deps.hasLockfile(root)) {
       const appPaths = Object.values(config.apps).map((a) => (a as Record<string, unknown>).path as string).filter(p => p && p !== '.');
       const hasAppLockfile = appPaths.some(appPath => {
         return ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'].some(
-          f => fs.existsSync(path.join(appPath, f))
+          f => fs.existsSync(path.join(root, appPath, f))
         );
       });
       if (!hasAppLockfile && !opts.json) {
@@ -363,65 +402,119 @@ export class DeployCommand {
       }
     }
 
-    // 9. Validate source is deployable (has files)
-    let sourceVersion: string;
+    // 9. One selection of files: the warning below inspects what the archive holds.
+    let selection: SourceSelection;
     try {
-      sourceVersion = this.deps.getSourceIdentifier();
-    } catch {
-      return exitWithError(this.deps, opts,
-        'Failed to identify source version. Ensure your project has files to deploy.',
-        1, 'SOURCE_ID_FAILED');
+      selection = this.deps.selectSource(root);
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
+    const { files } = selection;
+    if (files.length === 0) {
+      return exitWithError(this.deps, opts, `No files to deploy under ${root}. Check .gitignore and .loopscaleignore.`, 1, 'SOURCE_ID_FAILED');
     }
 
-    // 9a. Show deploy source feedback
+    // 9a. Pack the selection as a tar.gz. The archive is removed however the
+    // rest of the upload ends.
+    let archive: SourceArchive;
+    try {
+      archive = await this.deps.createSourceBundle(root, files);
+    } catch (err) {
+      const code = err instanceof SourceArchiveError ? err.code : 'BUNDLE_FAILED';
+      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, code);
+    }
+    try {
+      return await this.describeAndUpload(opts, root, selection, archive, descriptor, manifest);
+    } finally {
+      // A removal that fails leaves a file behind; it does not change what the
+      // upload did, so it is reported on its own and the outcome stands.
+      try {
+        archive.dispose();
+      } catch (err) {
+        this.deps.writeError(`Warning: could not remove the source archive ${archive.path}: ${(err as Error).message}. Delete it by hand.`);
+      }
+    }
+  }
+
+  /** Says what is uploaded, checks the archive and uploads it. */
+  private async describeAndUpload(
+    opts: import('./deploy-types').DeployOptions,
+    root: string,
+    selection: SourceSelection,
+    archive: SourceArchive,
+    descriptor: DescriptorSource,
+    manifest: ManifestSource,
+  ): Promise<import('./deploy-types').UploadResult | number> {
+    const { files } = selection;
+    // 9a'. The descriptor and the manifest were read before the pack. When the
+    // archive holds them, it must hold the bytes the deploy was planned from.
+    for (const config of [descriptor, manifest]) {
+      if (config.path !== null && packedDiffers(archive, root, config.path, config.bytes)) {
+        return exitWithError(this.deps, opts,
+          `${config.path} changed while the deploy read it. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
+    // A manifest that appeared where discovery found none would be packed
+    // beside the one built from the descriptor, which is what the upload sends.
+    for (const absent of manifest.absentAt) {
+      if (archive.files.has(path.relative(root, absent).split(path.sep).join('/'))) {
+        return exitWithError(this.deps, opts,
+          `${absent} appeared while the deploy read it, after the deploy built the manifest from the descriptor. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
+    // A descriptor the platform reads before the one the deploy read would
+    // decide the build in its place.
+    for (const absent of descriptor.absentAt) {
+      if (archive.files.has(path.relative(root, absent).split(path.sep).join('/'))) {
+        return exitWithError(this.deps, opts,
+          `${absent} appeared while the deploy read it, and the platform reads it before ${path.basename(descriptor.path)}, which the deploy was planned from. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
+    // 9b. The provenance describes the bytes packed, not the disk after the pack.
+    let provenance: SourceProvenance;
+    try {
+      provenance = await this.deps.getSourceProvenance(root, selection, archive);
+    } catch (err) {
+      return exitWithError(this.deps, opts, `Failed to read the source under ${root}. ${(err as Error).message}`, 1, 'SOURCE_ID_FAILED');
+    }
+
+    // 10. Say what is uploaded: the files on disk, not a commit.
     if (!opts.json) {
-      if (this.deps.hasGitRepo()) {
-        this.deps.writeTo(`Deploying from git commit ${sourceVersion.substring(0, 12)}`);
-      } else {
-        this.deps.writeTo(`Deploying all files in current directory (version: ${sourceVersion.substring(0, 15)})`);
+      this.deps.writeTo(`Deploying ${files.length} files from ${root}, as they are on disk: local changes and untracked files are included, ignored files are not.`);
+      this.deps.writeTo('Files are left out by .git/info/exclude, the .gitignore files from the repository root down, the .loopscaleignore files from this directory down and the defaults (node_modules, .git, .env files in any case and build output); your global git excludes (core.excludesFile) are not read.');
+      if (provenance.commit !== null) {
+        const state = provenance.treeModified ? ', with local changes' : '';
+        this.deps.writeTo(`Taken from git commit ${provenance.commit.substring(0, 12)}${state}.`);
       }
     }
 
-    // 9b. Warn about potentially sensitive files
-    const sensitiveFiles = this.deps.checkSensitiveFiles?.() ?? [];
+    // 10a. Warn about potentially sensitive files
+    const sensitiveFiles = sensitiveFilesIn(files);
     if (sensitiveFiles.length > 0 && !opts.json) {
       this.deps.writeTo(`Warning: Potentially sensitive files detected: ${sensitiveFiles.join(', ')}`);
       this.deps.writeTo('These files will be included in the deploy bundle.');
     }
 
-    // 10. Create source bundle (git bundle or tar.gz)
-    let bundlePath: string;
-    try {
-      bundlePath = await this.deps.createSourceBundle();
-    } catch (err) {
-      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
-    }
-
     // 10b. Validate bundle size before upload (MOD-5)
-    try {
-      const stat = fs.statSync(bundlePath);
-      if (stat.size > MAX_BUNDLE_SIZE_BYTES) {
-        this.deps.cleanupFile(bundlePath);
-        const sizeMB = Math.ceil(stat.size / (1024 * 1024));
-        return exitWithError(this.deps, opts,
-          `Source bundle too large (${sizeMB}MB, max 500MB). Reduce repository size or use .gitignore to exclude large files.`,
-          1, 'BUNDLE_TOO_LARGE');
-      }
-    } catch {
-      // Can't stat — proceed anyway, server will reject if too large
+    if (archive.size > MAX_BUNDLE_SIZE_BYTES) {
+      const sizeMB = Math.ceil(archive.size / (1024 * 1024));
+      return exitWithError(this.deps, opts,
+        `Source bundle too large (${sizeMB}MB, max 500MB). Reduce repository size or use .gitignore to exclude large files.`,
+        1, 'BUNDLE_TOO_LARGE');
     }
 
     // 11. Upload source
     let uploadResult: import('./deploy-types').UploadResult;
     try {
-      uploadResult = await this.deps.uploadSource(bundlePath, servicesJsonPath);
+      uploadResult = await this.deps.uploadSource(archive.path, manifest.bytes, provenance);
     } catch (err) {
-      this.deps.cleanupFile(bundlePath);
       return handleError(this.deps, opts, err, 'Upload rejected');
     }
 
-    // 12. Cleanup temp file
-    this.deps.cleanupFile(bundlePath);
+    // 12. The platform names the source by its content; that name is what the build uses.
+    if (!opts.json) {
+      this.deps.writeTo(`Uploaded source ${uploadResult.commit_sha}`);
+    }
 
     return uploadResult;
   }
