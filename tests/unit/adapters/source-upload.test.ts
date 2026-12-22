@@ -41,7 +41,7 @@ function mockFsReads(): void {
   });
 }
 
-function jsonResponse(status: number, body: Record<string, unknown>): Response {
+function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -338,6 +338,9 @@ describe('uploadSource', () => {
       ['a size past the safe integers', { commit_sha: STORED_REF, source_size: 2 ** 53 }],
       ['a size as text', { commit_sha: STORED_REF, source_size: '10' }],
       ['no app list', { commit_sha: STORED_REF, source_size: 10, apps: undefined }],
+      ['an app that is null', { commit_sha: STORED_REF, source_size: 10, apps: ['api', null] }],
+      ['an app that is a number', { commit_sha: STORED_REF, source_size: 10, apps: [1] }],
+      ['an app that is an object', { commit_sha: STORED_REF, source_size: 10, apps: [{ name: 'api' }] }],
     ])('is refused when it has %s', async (_case, fields) => {
       jest.spyOn(globalThis, 'fetch').mockResolvedValue(
         jsonResponse(200, { apps: ['api'], source_digest: STORED_DIGEST, ...fields }),
@@ -348,6 +351,20 @@ describe('uploadSource', () => {
       await expect(refused).rejects.toBeInstanceOf(ApiError);
       await expect(refused).rejects.toMatchObject({ code: 'API_INCOMPATIBLE' });
     });
+  });
+
+  // An answer that is not an object is no description of a stored archive: it is
+  // refused as an incompatible API, not read as one.
+  describe('an answer that is not an object', () => {
+    it.each([['null', null], ['a list', []], ['a string', 'ok'], ['a number', 1]])(
+      'is refused when it is %s', async (_case, body) => {
+        jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, body));
+
+        const refused = uploadSource('http://localhost:3001', 'token', '/tmp/b.tar.gz', MANIFEST, NO_COMMIT);
+
+        await expect(refused).rejects.toBeInstanceOf(ApiError);
+        await expect(refused).rejects.toMatchObject({ code: 'API_INCOMPATIBLE' });
+      });
   });
 
   // Plan v1.2 T5.1 (M4) — verify each catch branch preserves the underlying

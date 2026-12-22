@@ -115,12 +115,12 @@ describe('the upload answer in the engine snapshot', () => {
     };
     const schema = doc.paths['/api/v1/source/upload']?.post?.responses?.['200']?.content?.['application/json']?.schema as {
       required?: string[];
-      properties?: Record<string, { type?: string; pattern?: string; minimum?: number }>;
+      properties?: Record<string, { type?: string; pattern?: string; minimum?: number; items?: { type?: string } }>;
     };
     expect(schema?.required ?? []).toEqual(expect.arrayContaining(['commit_sha', 'source_digest', 'source_size', 'apps']));
     expect(schema.properties?.commit_sha).toMatchObject({ type: 'string', pattern: '^ch-[0-9a-f]{64}$' });
     expect(schema.properties?.source_digest).toMatchObject({ type: 'string', pattern: '^[0-9a-f]{64}$' });
     expect(schema.properties?.source_size).toMatchObject({ type: 'integer', minimum: 1 });
-    expect(schema.properties?.apps).toMatchObject({ type: 'array' });
+    expect(schema.properties?.apps).toMatchObject({ type: 'array', items: { type: 'string' } });
   });
 });

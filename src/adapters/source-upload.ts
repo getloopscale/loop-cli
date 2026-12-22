@@ -136,7 +136,11 @@ export async function uploadSource(
     throw ApiError.fromHttpStatus(resp.status, serverMessage, serverCode, upgradeUrl);
   }
 
-  const result = (await resp.json()) as Partial<UploadResult>;
+  const answer: unknown = await resp.json();
+  // Anything but an object describes no archive: read as one with no fields,
+  // it is refused below as an incompatible API.
+  const result: Partial<UploadResult> =
+    typeof answer === 'object' && answer !== null && !Array.isArray(answer) ? answer : {};
   // An API from before source archives answers without the digest and size of
   // the archive it stored: it caps uploads at 64 MiB and rebuilds them as a git
   // commit, which can drop files a .loopscaleignore re-included. Stop before a
@@ -156,7 +160,7 @@ export async function uploadSource(
   // packed here: the platform stores the archive it rewrites in canonical form.
   if (result.commit_sha !== `ch-${result.source_digest}` ||
       typeof result.source_size !== 'number' || !Number.isSafeInteger(result.source_size) || result.source_size <= 0 ||
-      !Array.isArray(result.apps)) {
+      !Array.isArray(result.apps) || !result.apps.every((app: unknown) => typeof app === 'string')) {
     throw new ApiError(
       `The LoopScale API at ${baseURL} answered the upload with a reference (${String(result.commit_sha)}), ` +
         `size (${String(result.source_size)}) or app list that does not describe the archive it stored ` +
