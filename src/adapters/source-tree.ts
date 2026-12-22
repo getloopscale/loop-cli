@@ -465,7 +465,8 @@ function committedFiles(root: string, commit: string): Map<string, CommittedFile
  * The commit checked out under root and whether the archive a deploy uploads
  * (createSourceArchive of the selection's files) differs from it. The commit is
  * resolved once and every comparison reads its tree: a packed file the commit
- * does not have, or has with other bytes or another executable bit, or a file
+ * does not have, or has with other bytes or another mode (a regular file of
+ * the archive is 100644 or 100755; a link or a submodule in the commit differs), or a file
  * of the commit under root that the rules would upload and the archive lacks
  * (deleted, or not a regular file). The bytes compared are the archive's, so
  * neither git's index flags (assume-unchanged, core.fileMode) nor a change on
@@ -486,7 +487,7 @@ export async function getSourceProvenance(root: string, selection: SourceSelecti
   const committed = committedFiles(root, commit);
   const treeModified = [...packed].some(([name, file]) => {
     const was = committed.get(name);
-    return was === undefined || was.object !== file.blob || (was.mode === '100755') !== file.executable;
+    return was === undefined || was.object !== file.blob || was.mode !== (file.executable ? '100755' : '100644');
   })
     || packed.size !== new Set(selection.files).size
     || [...committed.keys()].some((f) => !packed.has(f) && !selection.excludes(f));

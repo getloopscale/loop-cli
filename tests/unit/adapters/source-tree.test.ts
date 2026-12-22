@@ -503,6 +503,17 @@ describe('the provenance of a packed source', () => {
     }
   });
 
+  it('sees a committed link that is now a regular file with the same bytes', async () => {
+    fs.symlinkSync('server.js', path.join(repo, 'current.js'));
+    git(repo, 'add', 'current.js');
+    git(repo, 'commit', '-q', '-m', 'link');
+    fs.rmSync(path.join(repo, 'current.js'));
+    // The blob of a link is its target: the file has the link's blob id.
+    fs.writeFileSync(path.join(repo, 'current.js'), 'server.js');
+
+    expect(await provenanceOf(repo)).toEqual({ commit: git(repo, 'rev-parse', 'HEAD'), treeModified: true });
+  });
+
   it('sees an executable bit the commit does not have', async () => {
     fs.chmodSync(path.join(repo, 'server.js'), 0o755);
     git(repo, 'config', 'core.fileMode', 'false');
