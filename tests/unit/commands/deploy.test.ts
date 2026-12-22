@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import { DeployCommand, DeployDeps } from '../../../src/commands/deploy';
 import { ApiError } from '../../../src/api/client';
-import { SourceArchiveError, type SourceSelection } from '../../../src/adapters/source-tree';
+import { SourceArchiveError, type SourceArchive, type SourceSelection } from '../../../src/adapters/source-tree';
 
 /** A selection of files whose rules leave nothing else out. */
 function selectionOf(files: string[]): SourceSelection {
@@ -17,7 +17,7 @@ interface SSEEvent {
 }
 
 /** A packed source that only records its removal. */
-function fakeArchive(archivePath = '/tmp/bundle.bundle', size = 1024): { path: string; size: number; files: Map<string, never>; dispose: jest.Mock } {
+function fakeArchive(archivePath = '/tmp/bundle.bundle', size = 1024): SourceArchive & { dispose: jest.Mock } {
   return { path: archivePath, size, files: new Map(), dispose: jest.fn() };
 }
 
