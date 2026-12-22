@@ -104,3 +104,23 @@ describe('cli ↔ engine contract (vendored engine.yaml snapshot)', () => {
     }
   });
 });
+
+// uploadSource starts a build only from an answer with commit_sha, source_digest,
+// source_size and apps (src/adapters/source-upload.ts). The engine's snapshot must
+// promise them, or the two sides can drift apart without a failing test.
+describe('the upload answer in the engine snapshot', () => {
+  it('requires every field uploadSource checks, with their shape', () => {
+    const doc = yaml.load(fs.readFileSync(SNAPSHOT, 'utf8')) as {
+      paths: Record<string, { post?: { responses?: Record<string, { content?: Record<string, { schema?: Record<string, unknown> }> }> } }>;
+    };
+    const schema = doc.paths['/api/v1/source/upload']?.post?.responses?.['200']?.content?.['application/json']?.schema as {
+      required?: string[];
+      properties?: Record<string, { type?: string; pattern?: string; minimum?: number }>;
+    };
+    expect(schema?.required ?? []).toEqual(expect.arrayContaining(['commit_sha', 'source_digest', 'source_size', 'apps']));
+    expect(schema.properties?.commit_sha).toMatchObject({ type: 'string', pattern: '^ch-[0-9a-f]{64}$' });
+    expect(schema.properties?.source_digest).toMatchObject({ type: 'string', pattern: '^[0-9a-f]{64}$' });
+    expect(schema.properties?.source_size).toMatchObject({ type: 'integer', minimum: 1 });
+    expect(schema.properties?.apps).toMatchObject({ type: 'array' });
+  });
+});
