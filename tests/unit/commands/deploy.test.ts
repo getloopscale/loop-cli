@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import { DeployCommand, DeployDeps } from '../../../src/commands/deploy';
 import { ApiError } from '../../../src/api/client';
-import type { SourceSelection } from '../../../src/adapters/source-tree';
+import { SourceArchiveError, type SourceSelection } from '../../../src/adapters/source-tree';
 
 /** A selection of files whose rules leave nothing else out. */
 function selectionOf(files: string[]): SourceSelection {
@@ -156,6 +156,18 @@ describe('DeployCommand', () => {
 
       expect(archive.dispose).toHaveBeenCalledTimes(1);
       expect(archive.dispose.mock.invocationCallOrder[0]).toBeGreaterThan((deps.uploadSource as jest.Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('exits with the code of a refused pack', async () => {
+      const deps = createMockDeps({
+        createSourceBundle: jest.fn().mockRejectedValue(new SourceArchiveError('b.js was packed as a SymbolicLink', 'SOURCE_CHANGED')),
+      });
+
+      const code = await new DeployCommand(deps).execute({ json: true });
+
+      expect(code).toBe(1);
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"SOURCE_CHANGED"'));
+      expect(deps.uploadSource).not.toHaveBeenCalled();
     });
 
     it('removes the archive when a step after the pack throws', async () => {

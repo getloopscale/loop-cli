@@ -5,9 +5,11 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as tar from 'tar';
 import {
   createSourceArchive,
   removeIfPresent,
+  SourceArchiveError,
   findDeployDescriptor,
   getSourceProvenance,
   selectSource,
@@ -726,5 +728,68 @@ describe('the temporary archive', () => {
     archive.dispose();
     expect(() => archive.dispose()).not.toThrow();
     expect(() => removeIfPresent(path.join(tmp, 'never-made'))).not.toThrow();
+  });
+});
+
+// The archive the deploy uploads is the selection, file for file: what changed
+// on disk between the selection and the pack stops the deploy, with or without
+// git, and nothing in it is a link the platform would refuse.
+describe('the archive and the selection', () => {
+  let project: string;
+
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-selection-'));
+    fs.writeFileSync(path.join(project, 'a.js'), 'a');
+    fs.writeFileSync(path.join(project, 'b.js'), 'b');
+  });
+
+  afterEach(() => {
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+
+  async function entryTypes(archive: string): Promise<Record<string, string>> {
+    const types: Record<string, string> = {};
+    await tar.t({ file: archive, onReadEntry: (entry) => { types[entry.path] = entry.type; } });
+    return types;
+  }
+
+  it('packs a file with another hard link as a regular file with its bytes', async () => {
+    fs.rmSync(path.join(project, 'b.js'));
+    fs.linkSync(path.join(project, 'a.js'), path.join(project, 'b.js'));
+
+    const archive = await createSourceArchive(project, ['a.js', 'b.js']);
+    try {
+      expect(await entryTypes(archive.path)).toEqual({ './a.js': 'File', './b.js': 'File' });
+      expect(Object.fromEntries(archiveEntries(archive.path))).toEqual({ 'a.js': 'a', 'b.js': 'a' });
+      expect([...archive.files.keys()].sort()).toEqual(['a.js', 'b.js']);
+    } finally {
+      archive.dispose();
+    }
+  });
+
+  it('fails when a selected file is gone before the pack', async () => {
+    fs.rmSync(path.join(project, 'b.js'));
+
+    await expect(createSourceArchive(project, ['a.js', 'b.js'])).rejects.toThrow(/ENOENT/);
+  });
+
+  it('fails when a selected file became a directory or a link, outside git', async () => {
+    fs.rmSync(path.join(project, 'b.js'));
+    fs.mkdirSync(path.join(project, 'b.js'));
+    await expect(createSourceArchive(project, ['a.js', 'b.js'])).rejects.toThrow(SourceArchiveError);
+
+    fs.rmdirSync(path.join(project, 'b.js'));
+    fs.symlinkSync('a.js', path.join(project, 'b.js'));
+    const refused = createSourceArchive(project, ['a.js', 'b.js']);
+    await expect(refused).rejects.toThrow(SourceArchiveError);
+    await expect(refused).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
+  });
+
+  it('fails when a selected file became a link, in a git repository', async () => {
+    git(project, 'init', '-q');
+    fs.rmSync(path.join(project, 'b.js'));
+    fs.symlinkSync('a.js', path.join(project, 'b.js'));
+
+    await expect(createSourceArchive(project, ['a.js', 'b.js'])).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
   });
 });

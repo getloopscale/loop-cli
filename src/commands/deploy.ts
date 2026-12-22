@@ -11,7 +11,7 @@ import { parseServicesHealthchecks, parseServicesRuntimes, parseServicesStarts }
 import { HEALTHCHECK_HINT, healthcheckProblem } from '../adapters/healthcheck';
 import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
-import { sensitiveFilesIn, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
+import { sensitiveFilesIn, SourceArchiveError, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
@@ -387,7 +387,8 @@ export class DeployCommand {
     try {
       archive = await this.deps.createSourceBundle(root, files);
     } catch (err) {
-      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, 'BUNDLE_FAILED');
+      const code = err instanceof SourceArchiveError ? err.code : 'BUNDLE_FAILED';
+      return exitWithError(this.deps, opts, `Failed to create source bundle. ${(err as Error).message}`, 1, code);
     }
     try {
       return await this.describeAndUpload(opts, root, selection, archive, servicesJsonPath);

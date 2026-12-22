@@ -4,9 +4,11 @@
 import { execFileSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as tar from 'tar';
+import type { CreateFS } from 'tar';
 import ignore, { type Ignore } from 'ignore';
 import { findLoopScaleYaml, type LoopScaleYamlResult } from './loopscale-yaml';
 
@@ -289,14 +291,31 @@ export function sensitiveFilesIn(files: string[]): string[] {
   return files.filter((f) => SENSITIVE_PATTERNS.some((p) => p.test(path.posix.basename(f))));
 }
 
+/** A file of an archive: git's blob ids of its bytes and whether it is executable. */
+export interface PackedFile {
+  sha1: string;
+  sha256: string;
+  executable: boolean;
+}
+
 /**
  * A packed source: the tar.gz, in a directory of its own that only this user
- * can read, and the removal of both.
+ * can read, the files it holds, and the removal of both.
  */
 export interface SourceArchive {
   readonly path: string;
+  /** Every entry of the archive, a regular file, by path relative to the deploy root. */
+  readonly files: ReadonlyMap<string, PackedFile>;
   /** Removes the archive and its directory; one already gone is not an error, any other failure is thrown. */
   dispose(): void;
+}
+
+/** Why a pack was refused, with the code the deploy exits with. */
+export class SourceArchiveError extends Error {
+  constructor(message: string, readonly code: 'SOURCE_CHANGED' | 'BUNDLE_TOO_LARGE') {
+    super(message);
+    this.name = 'SourceArchiveError';
+  }
 }
 
 /** Removes target and what it holds. A target already gone is not an error; any other failure is thrown. */
@@ -309,22 +328,49 @@ export function removeIfPresent(target: string): void {
 }
 
 /**
- * Packs the files of a selection (selectSource) as a tar.gz. The archive is
- * written with mode 0600 in a directory made by mkdtemp (0700), and a pack that
- * fails removes what it wrote before the error reaches the caller. tmpRoot is
- * where the directory is made, the system's temporary directory by default.
+ * Packs the files of a selection (selectSource) as a tar.gz and checks that the
+ * archive holds exactly those files, each a regular file. A selected file that
+ * is gone, cannot be read, or is no longer a regular file fails the pack (tar's
+ * strict mode and the check after it), and a file with other hard links is
+ * packed as a regular file, since the platform does not extract links.
+ *
+ * The archive is written with mode 0600 in a directory made by mkdtemp (0700),
+ * and a pack that fails removes what it wrote before the error reaches the
+ * caller. tmpRoot is where the directory is made, the system's temporary
+ * directory by default.
  */
 export async function createSourceArchive(root: string, files: string[], tmpRoot: string = os.tmpdir()): Promise<SourceArchive> {
   const dir = fs.mkdtempSync(path.join(tmpRoot, 'loopscale-source-'));
   const archive = path.join(dir, 'source.tar.gz');
+  let packed: Map<string, PackedFile>;
   try {
     await packInto(archive, root, files);
+    // An empty selection is a gzip of one empty block, which holds no entry to read.
+    packed = files.length === 0 ? new Map() : await packedFiles(archive);
+    requireSelection(packed, files);
   } catch (err) {
     removeIfPresent(dir);
     throw err;
   }
-  return { path: archive, dispose: () => removeIfPresent(dir) };
+  return { path: archive, files: packed, dispose: () => removeIfPresent(dir) };
 }
+
+/**
+ * The filesystem tar reads the selection through. lstat reports one link for
+ * every file, so tar never turns a second name of the same inode into a Link
+ * entry: each selected file is packed with its own bytes.
+ */
+const packFs = {
+  open: fsp.open,
+  stat: fsp.stat,
+  readdir: fsp.readdir,
+  readlink: fsp.readlink,
+  lstat: async (target: string, options?: { bigint: true }) => {
+    if (options) return fsp.lstat(target, options);
+    const stat = await fsp.lstat(target);
+    return Object.create(stat, { nlink: { value: 1 } }) as fs.Stats;
+  },
+} as unknown as CreateFS;
 
 async function packInto(archive: string, root: string, files: string[]): Promise<void> {
   if (files.length === 0) {
@@ -336,10 +382,57 @@ async function packInto(archive: string, root: string, files: string[]): Promise
   // tar reads a name that starts with @ as an archive to append (npm scopes
   // start with one), so every path is given as ./<path>.
   await tar.create(
-    // noMtime: the bytes depend on the files' content and names, not on when they were touched.
-    { gzip: true, file: archive, mode: 0o600, cwd: root, portable: true, noMtime: true, noDirRecurse: true },
+    {
+      gzip: true, file: archive, mode: 0o600, cwd: root, portable: true, noDirRecurse: true,
+      // noMtime: the bytes depend on the files' content and names, not on when they were touched.
+      noMtime: true,
+      // A file that vanishes or changes while it is read fails the pack instead of being left out.
+      strict: true,
+      fs: packFs,
+    },
     files.map((f) => `./${f}`),
   );
+}
+
+/** The entries of an archive, read as a stream: no entry is held in memory. */
+async function packedFiles(archive: string): Promise<Map<string, PackedFile>> {
+  const files = new Map<string, PackedFile>();
+  await tar.t({
+    file: archive,
+    strict: true,
+    // tar awaits the promise before it reads the next entry.
+    onReadEntry: async (entry) => {
+      const name = entry.path.replace(/^\.\//, '');
+      if (entry.type !== 'File') {
+        throw new SourceArchiveError(`${name} was packed as a ${entry.type}, not a regular file: it changed while the deploy read it. Run the deploy again.`, 'SOURCE_CHANGED');
+      }
+      if (files.has(name)) {
+        throw new SourceArchiveError(`${name} is in the archive twice.`, 'SOURCE_CHANGED');
+      }
+      const header = `blob ${entry.size}\0`;
+      const sha1 = crypto.createHash('sha1').update(header);
+      const sha256 = crypto.createHash('sha256').update(header);
+      const reader = entry.body.getReader();
+      for (let read = await reader.read(); !read.done; read = await reader.read()) {
+        sha1.update(read.value);
+        sha256.update(read.value);
+      }
+      files.set(name, { sha1: sha1.digest('hex'), sha256: sha256.digest('hex'), executable: ((entry.mode ?? 0) & 0o111) !== 0 });
+    },
+  });
+  return files;
+}
+
+/** Fails unless the archive holds exactly the selected files. */
+function requireSelection(packed: Map<string, PackedFile>, files: string[]): void {
+  const missing = files.filter((f) => !packed.has(f));
+  const selected = new Set(files);
+  const extra = [...packed.keys()].filter((f) => !selected.has(f));
+  if (missing.length > 0 || extra.length > 0) {
+    throw new SourceArchiveError(
+      `The archive does not hold the files selected for the deploy (missing: ${missing.join(', ') || 'none'}; not selected: ${extra.join(', ') || 'none'}). Run the deploy again.`,
+      'SOURCE_CHANGED');
+  }
 }
 
 /** The hash git names its objects with in a repository: sha1, or sha256 for a repository made with --object-format=sha256. */
@@ -349,27 +442,6 @@ function objectFormatOf(root: string): ObjectFormat {
   const format = gitIn(root, ['rev-parse', '--show-object-format']);
   if (format !== 'sha1' && format !== 'sha256') throw new Error(`git names objects with ${format}, which this CLI does not know`);
   return format;
-}
-
-/** A file of an archive: git's blob id of its bytes and whether it is executable. */
-interface PackedFile {
-  blob: string;
-  executable: boolean;
-}
-
-/** The files of an archive from createSourceArchive, by path relative to the deploy root. */
-async function packedFiles(archive: string, format: ObjectFormat): Promise<Map<string, PackedFile>> {
-  const files = new Map<string, PackedFile>();
-  await tar.t({
-    file: archive,
-    // tar awaits the promise before it reads the next entry.
-    onReadEntry: async (entry) => {
-      const bytes = await entry.bytes();
-      const blob = crypto.createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      files.set(entry.path.replace(/^\.\//, ''), { blob, executable: ((entry.mode ?? 0) & 0o111) !== 0 });
-    },
-  });
-  return files;
 }
 
 /** A file of a commit's tree under root: its mode and object id. */
@@ -409,7 +481,8 @@ export async function getSourceProvenance(root: string, selection: SourceSelecti
   const commit = gitUnless(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'],
     (err) => notARepository(err) || err.status === 1);
   if (commit === null) return { commit: null, treeModified: false };
-  const packed = await packedFiles(archive.path, objectFormatOf(root));
+  const format = objectFormatOf(root);
+  const packed = new Map([...archive.files].map(([name, file]) => [name, { blob: file[format], executable: file.executable }]));
   const committed = committedFiles(root, commit);
   const treeModified = [...packed].some(([name, file]) => {
     const was = committed.get(name);
