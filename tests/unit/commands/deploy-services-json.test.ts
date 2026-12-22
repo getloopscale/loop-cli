@@ -135,6 +135,59 @@ describe('Plan v1.1 T1.2 — deploy uses findServicesJson for upload payload', (
     expect(writeErrorMessages.join('\n')).toContain('/project/.loopzero/services.json appeared while the deploy read it');
   });
 
+  // The deploy read loopzero.yaml because there was no loopscale.yaml. A
+  // loopscale.yaml that appears before the pack would be the descriptor the
+  // platform reads from the archive; the deploy refuses instead.
+  it('refuses a higher descriptor that appeared after it read loopzero.yaml', async () => {
+    const writeErrorMessages: string[] = [];
+    const uploadSource = jest.fn();
+    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopzero.yaml', fileName: 'loopzero.yaml',
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['loopscale.yaml', 'loopzero.yaml', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        files: new Map([['loopscale.yaml', packed], ['server.js', packed]]),
+      }),
+      uploadSource,
+      writeError: jest.fn((msg: string) => { writeErrorMessages.push(msg); }),
+    });
+
+    const exit = await new DeployCommand(deps).execute({ env: 'production', json: false });
+
+    expect(exit).toBe(1);
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(writeErrorMessages.join('\n')).toContain('/project/loopscale.yaml appeared while the deploy read it');
+  });
+
+  // The other way round is not a conflict: the platform reads loopscale.yaml,
+  // the one the deploy read, whatever lower descriptor sits beside it.
+  it('uploads when a lower descriptor sits beside the loopscale.yaml it read', async () => {
+    const uploadSource = jest.fn().mockResolvedValue({ commit_sha: 'sha', apps: ['web'] });
+    const packed = { sha1: '0'.repeat(40), sha256: '0'.repeat(64), executable: false };
+    const deps = createMockDeps({
+      findLoopScaleYaml: jest.fn().mockReturnValue({
+        path: '/project/loopscale.yaml', fileName: 'loopscale.yaml',
+        content: { project: 'hello', apps: { web: { path: '.', port: 8080, runtime: 'node', start: 'node server.js' } } },
+      }),
+      findServicesJson: jest.fn().mockReturnValue(null),
+      selectSource: jest.fn().mockReturnValue(selectionOf(['loopzero.yaml', 'server.js'])),
+      createSourceBundle: jest.fn().mockResolvedValue({
+        path: '/tmp/bundle.tar.gz', size: 10, dispose: () => undefined,
+        files: new Map([['loopzero.yaml', packed], ['server.js', packed]]),
+      }),
+      uploadSource,
+    });
+
+    await new DeployCommand(deps).execute({ env: 'production', json: true });
+
+    expect(uploadSource).toHaveBeenCalled();
+  });
+
   // The archive is removed after the upload. A removal that fails must not
   // turn a confirmed upload into a failed deploy: the deploy keeps its outcome
   // and reports the leftover archive on its own.

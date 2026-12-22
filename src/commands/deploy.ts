@@ -14,6 +14,7 @@ import { validateConfig } from '../adapters/validate-config';
 import { DescriptorManifestError, manifestFromDescriptor } from '../adapters/descriptor-manifest';
 import { packedDiffers, sensitiveFilesIn, SourceArchiveError, type SourceArchive, type SourceProvenance, type SourceSelection } from '../adapters/source-tree';
 import type { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
+import { descriptorsAbove } from '../adapters/loopscale-yaml';
 import { getTracer, SpanStatusCode } from '../tracing';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -45,12 +46,22 @@ interface PrerequisiteResult {
   /** The directory that holds the descriptor: what the deploy uploads, wherever it runs from. */
   root: string;
   /** The descriptor's bytes, as parsed. */
-  descriptor: { path: string; bytes?: Buffer };
+  descriptor: DescriptorSource;
   /** The manifest the upload sends. */
   manifest: ManifestSource;
   environment: string;
   selectedApps: string[];
   appUnits: ReturnType<typeof normalizeApps>;
+}
+
+/**
+ * The descriptor of a deploy: the file read, its bytes, and where the names the
+ * platform reads before it were absent.
+ */
+interface DescriptorSource {
+  path: string;
+  bytes?: Buffer;
+  absentAt: string[];
 }
 
 /**
@@ -318,7 +329,7 @@ export class DeployCommand {
     return {
       config,
       root,
-      descriptor: { path: yamlResult.path, bytes: yamlResult.bytes },
+      descriptor: { path: yamlResult.path, bytes: yamlResult.bytes, absentAt: descriptorsAbove(yamlResult.path) },
       manifest,
       environment,
       selectedApps,
@@ -375,7 +386,7 @@ export class DeployCommand {
     opts: import('./deploy-types').DeployOptions,
     config: { apps: Record<string, unknown> },
     root: string,
-    descriptor: { path: string; bytes?: Buffer },
+    descriptor: DescriptorSource,
     manifest: ManifestSource,
   ): Promise<import('./deploy-types').UploadResult | number> {
     // 8. Warn about missing lockfile (F-03: fail-fast before upload)
@@ -431,7 +442,7 @@ export class DeployCommand {
     root: string,
     selection: SourceSelection,
     archive: SourceArchive,
-    descriptor: { path: string; bytes?: Buffer },
+    descriptor: DescriptorSource,
     manifest: ManifestSource,
   ): Promise<import('./deploy-types').UploadResult | number> {
     const { files } = selection;
@@ -449,6 +460,14 @@ export class DeployCommand {
       if (archive.files.has(path.relative(root, absent).split(path.sep).join('/'))) {
         return exitWithError(this.deps, opts,
           `${absent} appeared while the deploy read it, after the deploy built the manifest from the descriptor. Run the deploy again.`, 1, 'SOURCE_CHANGED');
+      }
+    }
+    // A descriptor the platform reads before the one the deploy read would
+    // decide the build in its place.
+    for (const absent of descriptor.absentAt) {
+      if (archive.files.has(path.relative(root, absent).split(path.sep).join('/'))) {
+        return exitWithError(this.deps, opts,
+          `${absent} appeared while the deploy read it, and the platform reads it before ${path.basename(descriptor.path)}, which the deploy was planned from. Run the deploy again.`, 1, 'SOURCE_CHANGED');
       }
     }
     // 9b. The provenance describes the bytes packed, not the disk after the pack.

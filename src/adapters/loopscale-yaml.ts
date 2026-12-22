@@ -51,6 +51,19 @@ export const DESCRIPTOR_FILE_NAME = 'loopscale.yaml';
  */
 export const DESCRIPTOR_FILE_NAMES: readonly string[] = [DESCRIPTOR_FILE_NAME, 'loopzero.yaml'];
 
+/**
+ * The paths, beside the descriptor at descriptorPath, of the names read before it. The
+ * platform reads the first name the archive holds, so a deploy that read a lower one
+ * refuses an archive holding any of these.
+ */
+export function descriptorsAbove(descriptorPath: string): string[] {
+  const index = DESCRIPTOR_FILE_NAMES.indexOf(path.basename(descriptorPath));
+  if (index < 0) {
+    throw new Error(`${descriptorPath} is not a descriptor: the names are ${DESCRIPTOR_FILE_NAMES.join(', ')}`);
+  }
+  return DESCRIPTOR_FILE_NAMES.slice(0, index).map((name) => path.join(path.dirname(descriptorPath), name));
+}
+
 export interface LoopScaleYamlResult {
   path: string;
   /** Base name of `path`: which of DESCRIPTOR_FILE_NAMES was read. */
