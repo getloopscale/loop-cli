@@ -6,6 +6,9 @@ interface BuildDetailApp {
   name: string;
   framework?: string;
   type?: string;
+  // The image the app runs, <registry>/<repository>@<digest>; absent until the
+  // build's release recorded it.
+  image?: string;
 }
 
 // CHG-2026-04-23-AUDIT-34: API returns project_id, not project
@@ -103,6 +106,7 @@ export class BuildInspectCommand {
         if (app.framework) parts.push(`(${app.framework})`);
         if (app.type) parts.push(`[${app.type}]`);
         this.deps.writeTo(`    - ${parts.join(' ')}`);
+        if (app.image) this.deps.writeTo(`      image: ${app.image}`);
       }
     }
 
