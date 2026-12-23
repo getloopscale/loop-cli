@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `loopscale build inspect` shows the image each app runs, `<registry>/<repository>@<digest>`, once the platform recorded it (getloopscale/loop-runtime#1232).
+
 ## [0.8.0] - 2026-12-22
 
 ### Changed

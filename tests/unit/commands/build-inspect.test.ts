@@ -73,6 +73,27 @@ describe('BuildInspectCommand', () => {
       expect(output).toContain('web');
     });
 
+    it('should show the image each app runs, and nothing for an app with none yet', async () => {
+      const image =
+        '123456789012.dkr.ecr.us-east-1.amazonaws.com/loop-runtime-tenants/tn-1/proj-0a1b2c3d/api@sha256:' + 'a'.repeat(64);
+      const deps = createMockDeps({
+        getBuild: jest.fn().mockResolvedValue({
+          ...sampleBuild,
+          apps: [
+            { name: 'api', type: 'server', image },
+            { name: 'web', type: 'frontend' },
+          ],
+        }),
+      });
+      const cmd = new BuildInspectCommand(deps);
+
+      await cmd.execute('bld-abc12345');
+
+      const lines = (deps.writeTo as jest.Mock).mock.calls.map((c: string[]) => c[0]);
+      expect(lines).toContain(`      image: ${image}`);
+      expect(lines.filter((l: string) => l.includes('image:'))).toHaveLength(1);
+    });
+
     it('should suggest viewing logs', async () => {
       const deps = createMockDeps();
       const cmd = new BuildInspectCommand(deps);
