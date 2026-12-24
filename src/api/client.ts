@@ -182,9 +182,11 @@ export class ApiError extends Error {
     if (status === 402) {
       const refusal = serverMessage || 'Plan limit reached. Upgrade your plan to continue.';
       const where = planUpgradeUrl(upgradeUrl);
+      // A suspended account keeps its plan and has to pay (getloopscale/loop-runtime#1388).
+      const action = serverCode === 'ACCOUNT_SUSPENDED' ? 'update the payment method' : 'change your plan';
       // The console's refusals already name the address; saying it twice reads as a glitch.
       return new ApiError(
-        refusal.includes(where) ? refusal : `${refusal} See ${where} to change your plan.`,
+        refusal.includes(where) ? refusal : `${refusal} See ${where} to ${action}.`,
         3, status, serverCode ?? 'PLAN_LIMIT_EXCEEDED',
       );
     }
