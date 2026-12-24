@@ -144,6 +144,35 @@ function refuseNonSpecificTag(event: YAML.EventType, state: YAML.State): void {
   }
 }
 
+/**
+ * The text of a descriptor, refusing what the two readers decode differently. The API
+ * reads UTF-16 when the file starts with its byte order mark, so only UTF-8 is read. Its
+ * YAML 1.1 reader ends a line at U+0085, U+2028 and U+2029, which YAML 1.2 keeps as
+ * text, so a comment or a value would end at different places (loop-runtime #1375).
+ */
+function unambiguousText(content: string | Buffer): string {
+  let text: string;
+  if (typeof content === 'string') {
+    text = content;
+  } else {
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(content);
+    } catch {
+      throw new Error('is not UTF-8 text');
+    }
+  }
+  let line = 1;
+  for (const ch of text) {
+    if (ch === '\n') {
+      line++;
+    } else if (ch === '\u0085' || ch === '\u2028' || ch === '\u2029') {
+      const code = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+      throw new Error(`line ${line}: holds U+${code}, which YAML 1.1 reads as a line break and YAML 1.2 as text`);
+    }
+  }
+  return text;
+}
+
 /** Parses a descriptor. Throws a DescriptorError when it is refused. */
 export function parseDescriptor(content: string | Buffer): Descriptor {
   const size = typeof content === 'string' ? Buffer.byteLength(content, 'utf8') : content.length;
@@ -154,7 +183,7 @@ export function parseDescriptor(content: string | Buffer): Descriptor {
   try {
     // CORE_SCHEMA is YAML 1.2's: null, booleans, integers, floats and strings. The API
     // resolves scalars the same way (no dates, no `<<` merges, `yes` is a string).
-    instance = YAML.load(content.toString(), { schema: YAML.CORE_SCHEMA, listener: refuseNonSpecificTag }) ?? null;
+    instance = YAML.load(unambiguousText(content), { schema: YAML.CORE_SCHEMA, listener: refuseNonSpecificTag }) ?? null;
   } catch (err) {
     throw new DescriptorError(`is not valid YAML: ${(err as Error).message}`, []);
   }
