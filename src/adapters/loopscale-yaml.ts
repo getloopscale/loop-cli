@@ -3,6 +3,7 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import YAML from 'js-yaml';
 
 import {
   DescriptorError,
@@ -54,6 +55,28 @@ export interface LoopScaleYamlResult {
   parseError?: string;
   /** Each field the schema or its rules refused, when parseError comes from them. */
   problems?: DescriptorProblem[];
+  /**
+   * When the descriptor is refused but is readable YAML, the names under `apps`. The
+   * content then holds the project it names, so a command that only needs the project
+   * (secret, logs) still reaches it.
+   */
+  declaredApps?: string[];
+}
+
+/** What a refused descriptor still says plainly: its project and the names of its apps. */
+function readableParts(bytes: Buffer): { project: string; apps: string[] } {
+  let doc: unknown;
+  try {
+    doc = YAML.load(bytes.toString(), { schema: YAML.CORE_SCHEMA });
+  } catch {
+    return { project: '', apps: [] };
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return { project: '', apps: [] };
+  const { project, apps } = doc as Record<string, unknown>;
+  return {
+    project: typeof project === 'string' ? project : '',
+    apps: apps !== null && typeof apps === 'object' && !Array.isArray(apps) ? Object.keys(apps) : [],
+  };
 }
 
 /**
@@ -84,7 +107,11 @@ export function findLoopScaleYaml(cwd: string, gitRoot: string): LoopScaleYamlRe
         if (!(e instanceof DescriptorError)) throw e;
         const problems = [...e.problems];
         const parseError = problems.length > 0 ? problems.map(problemText).join('; ') : e.reason;
-        return { path: candidate, fileName, content: { project: '', apps: {} }, bytes, parseError, problems };
+        const readable = readableParts(bytes);
+        return {
+          path: candidate, fileName, content: { project: readable.project, apps: {} }, bytes, parseError, problems,
+          declaredApps: readable.apps,
+        };
       }
     }
     if (dir === gitRoot || dir === path.dirname(dir)) {

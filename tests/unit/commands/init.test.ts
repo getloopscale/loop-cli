@@ -111,4 +111,19 @@ describe('loopscale init', () => {
     expect(exit).toBe(0);
     expect(JSON.parse(out)).toMatchObject({ file: path.join(dir, 'loopscale.yaml'), project: 'my-shop', app: 'web', runtime: 'node' });
   });
+
+  // init writes only what validate accepts: a start command it would refuse is
+  // refused here, with the descriptor's words, and nothing is written.
+  it.each([
+    ['only spaces', '   ', 'apps.web.start: must be a command, not only spaces, got string "   "'],
+    ['too long', 'x'.repeat(1025), 'apps.web.start: must be at most 1024 characters long, got 1025'],
+  ])('refuses a start command of %s', (_case, start, problem) => {
+    const dir = project({ 'package.json': '{}' });
+
+    const { exit, err } = run(dir, { start });
+
+    expect(exit).toBe(1);
+    expect(err).toContain(problem);
+    expect(fs.existsSync(path.join(dir, 'loopscale.yaml'))).toBe(false);
+  });
 });

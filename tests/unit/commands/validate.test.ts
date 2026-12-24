@@ -157,7 +157,7 @@ describe('ValidateCommand', () => {
     expect(JSON.parse(deps.output[0])).toEqual({
       valid: false,
       warnings: [],
-      apps: 0,
+      apps: 1,
       errors: [
         { field: 'apps.web.healthCheck', message: 'apps.web.healthCheck: unknown field, did you mean "healthcheck"?' },
         { field: 'apps.web.port', message: 'apps.web.port: expected integer, got string "8080"' },

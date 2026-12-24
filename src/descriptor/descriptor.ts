@@ -26,13 +26,19 @@ export const MAX_DESCRIPTOR_BYTES = 1 << 20;
 /** How deep a document may nest. The schema needs four levels. */
 const MAX_DEPTH = 64;
 
+/**
+ * How many values a document may expand to, aliases followed. A descriptor has a few
+ * hundred; an alias of an alias of a list repeats a value exponentially within the size
+ * bound.
+ */
+const MAX_VALUES = 10000;
+
 /** Defaults the schema documents and both readers apply. */
 export const DESCRIPTOR_DEFAULTS = {
   type: 'server',
   path: '.',
   port: 8080,
   healthcheck: '/health',
-  replicas: 1,
   autoscalingMin: 1,
   autoscalingMax: 3,
   targetCPU: 80,
@@ -122,6 +128,7 @@ type SchemaObject = Record<string, unknown>;
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 ajv.addKeyword({ keyword: 'x-pattern-hint', schemaType: 'string' });
+ajv.addKeyword({ keyword: 'x-not-hint', schemaType: 'string' });
 const validateSchema = ajv.compile(schema);
 
 /** Parses a descriptor. Throws a DescriptorError when it is refused. */
@@ -138,10 +145,9 @@ export function parseDescriptor(content: string | Buffer): Descriptor {
   } catch (err) {
     throw new DescriptorError(`is not valid YAML: ${(err as Error).message}`, []);
   }
-  // The document's own mapping is level 0, as the API counts it: a container below
-  // level MAX_DEPTH is refused.
-  if (depthOf(instance) - 1 > MAX_DEPTH) {
-    throw new DescriptorError(`is not valid YAML: nests deeper than ${MAX_DEPTH} levels`, []);
+  const shape = shapeProblem(instance);
+  if (shape !== undefined) {
+    throw new DescriptorError(`is not valid YAML: ${shape}`, []);
   }
   const nonFinite = nonFiniteNumbers(instance, []);
   if (nonFinite.length > 0) {
@@ -175,7 +181,8 @@ export function resolveApp(app: DescriptorApp): ResolvedApp {
     path: app.path ?? DESCRIPTOR_DEFAULTS.path,
     port: type === 'server' ? (app.port ?? DESCRIPTOR_DEFAULTS.port) : 0,
     healthcheck: app.healthcheck ?? DESCRIPTOR_DEFAULTS.healthcheck,
-    replicas: app.autoscaling ? 0 : (app.replicas ?? DESCRIPTOR_DEFAULTS.replicas),
+    // 0 when the app declares no count: the platform picks it.
+    replicas: app.autoscaling ? 0 : (app.replicas ?? 0),
     autoscaling: app.autoscaling
       ? {
           min: app.autoscaling.min ?? DESCRIPTOR_DEFAULTS.autoscalingMin,
@@ -198,12 +205,16 @@ export function resolveDescriptor(d: Descriptor): ResolvedDescriptor {
 /** The rules between fields the schema does not express. The API applies the same, with the same words. */
 function checkRules(d: Descriptor): DescriptorProblem[] {
   const problems: DescriptorProblem[] = [];
-  for (const name of Object.keys(d.apps).sort()) {
+  for (const name of Object.keys(d.apps).sort(byCodePoint)) {
     const app = d.apps[name];
     const at = fieldPath(['apps', name]);
     const worker = app.type === 'worker';
     if (worker && app.port !== undefined) {
       problems.push({ field: `${at}.port`, message: 'a worker receives no traffic and takes no port; remove port or set type: server' });
+    }
+    const dup = repeated(app.secrets ?? []);
+    if (dup !== undefined) {
+      problems.push({ field: `${at}.secrets`, message: `must not repeat an entry, got ${quote(dup)} twice` });
     }
     if (app.replicas !== undefined && app.autoscaling !== undefined) {
       problems.push({ field: at, message: 'replicas and autoscaling exclude each other; keep replicas for a fixed count or autoscaling for a range' });
@@ -226,28 +237,53 @@ function checkRules(d: Descriptor): DescriptorProblem[] {
   return problems;
 }
 
+/** The first entry of list that an earlier one repeats. */
+function repeated(list: readonly string[]): string | undefined {
+  const seen = new Set<string>();
+  for (const v of list) {
+    if (seen.has(v)) return v;
+    seen.add(v);
+  }
+  return undefined;
+}
+
 function declared(value: number, field: number | undefined): string {
   return field === undefined ? `${value}, the default` : String(value);
 }
 
-function sortProblems(problems: DescriptorProblem[]): DescriptorProblem[] {
-  return problems.sort((a, b) => {
-    if (a.field !== b.field) return a.field < b.field ? -1 : 1;
-    if (a.message !== b.message) return a.message < b.message ? -1 : 1;
-    return 0;
-  });
+/** Orders strings by code point, as Go compares them, not by UTF-16 unit. */
+function byCodePoint(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = (x[i].codePointAt(0) as number) - (y[i].codePointAt(0) as number);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
 }
 
-function depthOf(v: unknown, seen: Set<unknown> = new Set()): number {
-  if (v === null || typeof v !== 'object' || seen.has(v)) return 0;
-  seen.add(v);
-  let deepest = 0;
-  for (const child of Array.isArray(v) ? v : Object.values(v)) {
-    deepest = Math.max(deepest, depthOf(child, seen));
-    if (deepest > MAX_DEPTH + 1) break;
-  }
-  seen.delete(v);
-  return deepest + 1;
+function sortProblems(problems: DescriptorProblem[]): DescriptorProblem[] {
+  return problems.sort((a, b) => byCodePoint(a.field, b.field) || byCodePoint(a.message, b.message));
+}
+
+/**
+ * Walks the document as the API walks it: the root at level 0, each value one level
+ * below its container, an alias where it is written. Says why a document is refused
+ * before any field is read, or undefined. A cycle of aliases nests without end.
+ */
+function shapeProblem(instance: unknown): string | undefined {
+  let values = 0;
+  const walk = (v: unknown, depth: number): string | undefined => {
+    if (depth > MAX_DEPTH) return `nests deeper than ${MAX_DEPTH} levels`;
+    if (++values > MAX_VALUES) return `expands to more than ${MAX_VALUES} values`;
+    if (v === null || typeof v !== 'object') return undefined;
+    for (const child of Array.isArray(v) ? v : Object.values(v)) {
+      const problem = walk(child, depth + 1);
+      if (problem !== undefined) return problem;
+    }
+    return undefined;
+  };
+  return walk(instance, 0);
 }
 
 function nonFiniteNumbers(v: unknown, at: string[]): DescriptorProblem[] {
@@ -261,7 +297,7 @@ function nonFiniteNumbers(v: unknown, at: string[]): DescriptorProblem[] {
   }
   if (v !== null && typeof v === 'object') {
     const object = v as Record<string, unknown>;
-    return Object.keys(object).sort().flatMap((k) => nonFiniteNumbers(object[k], [...at, k]));
+    return Object.keys(object).sort(byCodePoint).flatMap((k) => nonFiniteNumbers(object[k], [...at, k]));
   }
   return [];
 }
@@ -317,8 +353,8 @@ function render(instance: unknown, e: ErrorObject): DescriptorProblem[] {
     case 'maxItems':
       message = `must have at most ${String(s.maxItems)} entries, got ${(value as unknown[]).length}`;
       break;
-    case 'uniqueItems':
-      message = 'must not repeat an entry';
+    case 'not':
+      message = `${String(s['x-not-hint'])}, got ${describe(value)}`;
       break;
     case 'maxProperties':
       message = `must have at most ${String(s.maxProperties)} entries, got ${Object.keys(value as object).length}`;
