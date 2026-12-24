@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `loopscale validate`, `loopscale deploy` and every command that reads `loopscale.yaml` or `loopzero.yaml` read it under the schema the platform reads a push from GitHub with (getloopscale/loop-runtime#1375), and refuse what the platform refuses, with the same words: an unknown field, with the field it probably meant (`apps.web.replica: unknown field, did you mean "replicas"?`), a value of the wrong type (`apps.web.port: expected integer, got string "8080"`) or past its limit, a worker with a port, and `replicas` beside `autoscaling`. Unknown fields were warnings before; they are errors now. `framework`, `build`, `dockerfile`, `render`, `env`, `commands`, `ignore`, `name`, `autoscaling.cooldown` and `type: frontend` are no longer read and are refused. A project may now have more than one server and more than one worker. `loopscale validate --json` names the field of each error in `errors[].field` (#1375).
+
 ## [0.8.0] - 2026-12-22
 
 ### Changed

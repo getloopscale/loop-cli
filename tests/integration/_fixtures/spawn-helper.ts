@@ -263,25 +263,21 @@ export function writeFakeAuthConfig(
 
 /**
  * Write a minimal `loopscale.yaml` to tmpHome cwd so commands needing project
- * context resolve it. Single-app, single-env starter shape.
+ * context resolve it. One server app.
  */
 export function writeFakeLoopScaleYaml(
   tmpHome: string,
-  overrides: { project?: string; env?: string } = {},
+  overrides: { project?: string } = {},
 ): void {
   const project = overrides.project ?? 'test-project';
-  const env = overrides.env ?? 'production';
   const yaml = `version: 1
 project: ${project}
 apps:
   api:
     path: .
-    framework: custom
     type: server
-    build: dockerfile
-environments:
-  ${env}:
-    plan: starter
+    runtime: node
+    start: node index.js
 `;
   fs.writeFileSync(path.join(tmpHome, 'loopscale.yaml'), yaml);
 }

@@ -2,6 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { ValidateCommand, ValidateDeps } from '../../../src/commands/validate';
+import { findLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -36,7 +37,7 @@ describe('ValidateCommand', () => {
         version: 1,
         project: 'test',
         apps: {
-          api: { path: 'apps/api', framework: 'express', type: 'server', port: 3000 },
+          api: { path: 'apps/api', runtime: 'node', start: 'node server.js', type: 'server', port: 3000 },
         },
       },
     });
@@ -66,7 +67,7 @@ describe('ValidateCommand', () => {
       content: {
         project: 'test',
         apps: {
-          api: { path: 'nonexistent', framework: 'express', type: 'server', port: 3000 },
+          api: { path: 'nonexistent', runtime: 'node', start: 'node server.js', type: 'server', port: 3000 },
         },
       },
     });
@@ -89,7 +90,7 @@ describe('ValidateCommand', () => {
         version: 1,
         project: 'test',
         apps: {
-          api: { path: 'apps/api', framework: 'express', type: 'server', port: 3000 },
+          api: { path: 'apps/api', runtime: 'node', start: 'node server.js', type: 'server', port: 3000 },
         },
       },
     });
@@ -114,7 +115,7 @@ describe('ValidateCommand', () => {
       content: {
         project: 'test',
         apps: {
-          api: { path: 'nonexistent', framework: 'express', type: 'server', port: null },
+          api: { path: 'nonexistent', runtime: 'node', start: 'node server.js', type: 'server' },
         },
       },
     });
@@ -140,5 +141,41 @@ describe('ValidateCommand', () => {
     const code = await cmd.execute({});
     expect(code).toBe(1);
     expect(deps.errors.some(e => e.includes('invalid syntax'))).toBe(true);
+  });
+
+  // loop-runtime #1375: validate refuses what a push refuses, field by field, with the
+  // words of the API, and as errors, never as warnings.
+  it('names each field a push would refuse', async () => {
+    const dir = tmpDir();
+    fs.writeFileSync(path.join(dir, 'loopscale.yaml'),
+      'project: my-app\napps:\n  web:\n    runtime: node\n    start: node server.js\n    port: "8080"\n    replica: 3\n    healthCheck: /ready\n');
+    const deps = createDeps(findLoopScaleYaml(dir, dir));
+
+    const code = await new ValidateCommand(deps).execute({ json: true });
+
+    expect(code).toBe(1);
+    expect(JSON.parse(deps.output[0])).toEqual({
+      valid: false,
+      warnings: [],
+      apps: 0,
+      errors: [
+        { field: 'apps.web.healthCheck', message: 'apps.web.healthCheck: unknown field, did you mean "healthcheck"?' },
+        { field: 'apps.web.port', message: 'apps.web.port: expected integer, got string "8080"' },
+        { field: 'apps.web.replica', message: 'apps.web.replica: unknown field, did you mean "replicas"?' },
+      ],
+    });
+  });
+
+  it('prints each refused field on a line of its own', async () => {
+    const dir = tmpDir();
+    fs.writeFileSync(path.join(dir, 'loopzero.yaml'), 'aps:\n  web:\n    runtime: node\n    start: node server.js\n');
+    const deps = createDeps(findLoopScaleYaml(dir, dir));
+
+    expect(await new ValidateCommand(deps).execute({})).toBe(1);
+    expect(deps.errors).toEqual([
+      'Error: apps: missing required field',
+      'Error: aps: unknown field, did you mean "apps"?',
+      '\nloopzero.yaml has 2 error(s). Fix them and try again.',
+    ]);
   });
 });

@@ -203,10 +203,9 @@ describe('loopscaleYamlFromServicesJson (loopscale#165)', () => {
     expect(result?.content.project).toBe('loopzero-app');
     expect(Object.keys(result?.content.apps ?? {})).toEqual(['web', 'worker']);
     expect(result?.content.apps.web.port).toBe(8080);
-    expect(result?.content.apps.web.framework).toBe('node');
-    // `port` e `number | null` no contrato — um worker sem porta nao pode virar 0, que
-    // significaria "porta zero" para quem le.
-    expect(result?.content.apps.worker.port).toBeNull();
+    expect(result?.content.apps.web.runtime).toBe('node');
+    // A worker without a port has none: 0 would read as port zero.
+    expect(result?.content.apps.worker.port).toBeUndefined();
     expect(result?.path).toBe(file);
   });
 

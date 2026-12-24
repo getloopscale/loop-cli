@@ -42,12 +42,9 @@ project: itest
 apps:
   api:
     path: .
-    framework: custom
     type: server
-    build: dockerfile
-environments:
-  production:
-    plan: starter
+    runtime: node
+    start: node index.js
 `,
     );
 
