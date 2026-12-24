@@ -190,14 +190,13 @@ export function loopscaleYamlFromServicesJson(servicesJsonPath: string): LoopSca
   for (const service of parsed.services ?? []) {
     if (!service.name) continue;
     apps[service.name] = {
-      // O manifesto v2 nao declara um `path` por servico; o nome e o identificador que a API
-      // usa, e e o unico dos dois campos que `secret` de fato consome.
+      // The v2 manifest declares no path per service; the name is what the API and
+      // `secret` read. start is not read from here: the manifest itself is what deploys.
       path: service.name,
-      framework: service.runtime ?? 'unknown',
-      type: service.type,
-      // `?? null` e nao `?? 0`: o contrato admite `null` ("sem porta"), e 0 significaria porta
-      // zero para quem le — um worker nao expoe porta.
-      port: service.port ?? null,
+      runtime: service.runtime === 'python' ? 'python' : 'node',
+      start: '',
+      type: service.type === 'worker' ? 'worker' : 'server',
+      ...(service.port != null ? { port: service.port } : {}),
     };
   }
 

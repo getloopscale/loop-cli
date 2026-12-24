@@ -848,7 +848,7 @@ describe('DeployCommand', () => {
   });
 
   describe('--app passed to submitBuild', () => {
-    it('should pass selected apps with type/path/framework to build submission', async () => {
+    it('should pass selected apps with type/path/runtime to build submission', async () => {
       const deps = createMockDeps();
       const cmd = new DeployCommand(deps);
 
@@ -856,7 +856,7 @@ describe('DeployCommand', () => {
 
       expect(deps.submitBuild).toHaveBeenCalledWith(
         expect.objectContaining({
-          apps: [expect.objectContaining({ name: 'api', type: 'server', path: 'apps/api', framework: 'express' })],
+          apps: [expect.objectContaining({ name: 'api', type: 'server', path: 'apps/api', runtime: 'node' })],
         })
       );
     });

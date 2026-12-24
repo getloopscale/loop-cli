@@ -4,7 +4,8 @@ import * as path from 'path';
 
 import { DESCRIPTOR_FILE_NAMES, findLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
 
-const descriptor = (project: string): string => `project: ${project}\napps:\n  web:\n    path: .\n`;
+const descriptor = (project: string): string =>
+  `project: ${project}\napps:\n  web:\n    path: .\n    runtime: node\n    start: node server.js\n`;
 
 describe('descriptor lookup', () => {
   let root: string;

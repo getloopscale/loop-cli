@@ -2,6 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { LoopScaleYamlResult } from '../adapters/loopscale-yaml';
+import { problemText } from '../descriptor/descriptor';
 import { validateConfig } from '../adapters/validate-config';
 import * as path from 'path';
 
@@ -35,10 +36,18 @@ export class ValidateCommand {
     }
 
     if (yamlResult.parseError) {
+      // The problems are the API's own, field by field (loop-runtime #1375): a push of this
+      // file is refused with the same words.
+      const problems = yamlResult.problems && yamlResult.problems.length > 0
+        ? yamlResult.problems.map((p) => ({ field: p.field, message: problemText(p) }))
+        : [{ field: yamlResult.fileName, message: yamlResult.parseError }];
       if (opts.json) {
-        this.deps.writeTo(JSON.stringify({ valid: false, errors: [{ field: yamlResult.fileName, message: yamlResult.parseError }], apps: 0 }));
+        this.deps.writeTo(JSON.stringify({ valid: false, errors: problems, warnings: [], apps: 0 }));
       } else {
-        this.deps.writeError(`Invalid ${yamlResult.fileName}: ${yamlResult.parseError}`);
+        for (const p of problems) {
+          this.deps.writeError(`Error: ${p.message}`);
+        }
+        this.deps.writeError(`\n${yamlResult.fileName} has ${problems.length} error(s). Fix them and try again.`);
       }
       return 1;
     }

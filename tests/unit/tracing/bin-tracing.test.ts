@@ -69,7 +69,7 @@ describe('tracing through bin/loopscale', () => {
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loopscale-bin-tracing-'));
-    fs.writeFileSync(path.join(dir, 'loopscale.yaml'), 'name: demo\n');
+    fs.writeFileSync(path.join(dir, 'loopscale.yaml'), 'project: demo\napps:\n  web:\n    runtime: node\n    start: node server.js\n');
     otlp = await receiver();
   });
 

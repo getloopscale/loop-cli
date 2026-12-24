@@ -36,7 +36,7 @@ describe('loopscale init', () => {
     const config = parseLoopScaleYaml(written);
     expect(config).toEqual({
       project: 'my-shop',
-      apps: { web: { path: '.', framework: 'unknown', type: 'server', port: 8080, runtime: 'node', start: 'npm start' } },
+      apps: { web: { path: '.', type: 'server', port: 8080, runtime: 'node', start: 'npm start' } },
     });
     expect(validateConfig(config, dir).errors).toHaveLength(0);
     expect(manifestFromDescriptor(config).services).toHaveLength(1);
