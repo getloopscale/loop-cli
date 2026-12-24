@@ -146,6 +146,21 @@ describe('mapSyncFailureReason (Beta Logs Gate Criterion 4)', () => {
     });
   });
 
+  describe('the text the API sends next to the code', () => {
+    const text = 'web: readiness probe GET :3000/ready answered 404 (container web, 12 failures)';
+
+    it('follows the advice of a known code, as written', () => {
+      const result = mapSyncFailureReason('HEALTH_PROBE_FAILED', 'b-1', text);
+      expect(result).toContain("Service didn't become healthy in time");
+      expect(result).toContain(text);
+    });
+
+    it('is the message for a code the CLI does not know, as written', () => {
+      const result = mapSyncFailureReason('SOME_NEW_CAUSE', 'b-1', text);
+      expect(result).toBe(`Deploy failed: ${text} Run: loopscale logs --build b-1`);
+    });
+  });
+
   describe('build ID interpolation', () => {
     it('includes the exact build ID in the hint', () => {
       const result = mapSyncFailureReason('CRASH_LOOP', 'unique-build-id-9999');

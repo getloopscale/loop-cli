@@ -86,7 +86,8 @@ export interface DeployCompletedPayload {
 
 export interface BuildStatus {
   status: string;
-  error_message?: string;
+  /** The build's error, as GET /api/v1/builds/{id} names it. */
+  error?: string;
   /**
    * How the deploy of the build did, as GET /api/v1/builds/{id} reports it:
    * in_progress, succeeded, failed, superseded, rolling_back, rolled_back,

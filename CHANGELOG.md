@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `loopscale validate`, `loopscale deploy` and every command that reads `loopscale.yaml` or `loopzero.yaml` read it under the schema the platform reads a push from GitHub with (getloopscale/loop-runtime#1375), and refuse what the platform refuses, with the same words: an unknown field, with the field it probably meant (`apps.web.replica: unknown field, did you mean "replicas"?`), a value of the wrong type (`apps.web.port: expected integer, got string "8080"`) or past its limit, a worker with a port, and `replicas` beside `autoscaling`. Unknown fields were warnings before; they are errors now. `framework`, `build`, `dockerfile`, `render`, `env`, `commands`, `ignore`, `name`, `autoscaling.cooldown` and `type: frontend` are no longer read and are refused. A project may now have more than one server and more than one worker. `loopscale validate --json` names the field of each error in `errors[].field`. A descriptor that is not UTF-8 text, that holds U+0085, U+2028 or U+2029, or that uses the non-specific tag `!` is refused as unreadable, because the platform's YAML reader and the CLI's would read it differently. (#1375).
 
+### Removed
+- The "Progressive deploy" line of `loopscale status`, which read a `rollout` field the API never sends (#134).
+
+### Fixed
+- `loopscale deploy` reads the cause of a failed deploy from `reason_code` and shows the API's `reason` as written, so a probe failure keeps its path and status instead of printing lowercased (getloopscale/loop-runtime#1435). `--json` carries `reason_code`. A deploy the release reaper ends with `deploy.git_push_failed` or `deploy.failed` now ends the command with exit code 3, instead of waiting for the stream to close.
+- `loopscale deploy` prints a canary abort without a percentage when the API did not observe the weight the canary reached, instead of "aborted at 0%"; `--json` carries `weight: null` then (getloopscale/loop-runtime#1436).
+- `loopscale deploy` prints the build's error when it learns of the failure by polling, read from `error`, the field the API sends, instead of "unknown error" (#133).
+
 ## [0.8.0] - 2026-12-22
 
 ### Changed

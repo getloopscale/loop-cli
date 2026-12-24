@@ -80,7 +80,7 @@ export function validateEnvironment(env: string): string | null {
  * the canonical UPPER_SNAKE form emitted by the API services that
  * raise deploy.sync_failed events.
  */
-export function mapSyncFailureReason(reason: string, buildId: string): string {
+export function mapSyncFailureReason(reason: string, buildId: string, text?: string): string {
   const knownReasons: Record<string, string> = {
     // ─── Original 5 (audit baseline 2026-04-23) ──────────────────
     'HEALTH_PROBE_FAILED': "Service didn't become healthy in time. Check your app's /health endpoint and that it responds 200 within 30s of startup.",
@@ -113,11 +113,26 @@ export function mapSyncFailureReason(reason: string, buildId: string): string {
     // ─── Resource / quota failures ───────────────────────────────
     'PLAN_QUOTA_EXCEEDED': 'You\'ve reached your plan\'s resource limit (projects, builds, environments, or seats). Run `loopscale status` to see usage, or upgrade your plan.',
     'SECRET_SYNC_FAILED': 'A secret your app depends on could not be made available to your running app. Verify the secret exists via `loopscale secret list`.',
+
+    // ─── Platform side of a deploy (loop-runtime#1435) ───────────
+    'SUPERSEDED': 'A newer deploy of this environment replaced this one before it finished. Check `loopscale status` for the deploy that is running.',
+    'DELIVERY_FAILED': 'The release could not be delivered to the platform. Retry the deploy; if it fails again, contact support with the build ID.',
+    'DELIVERY_TIMEOUT': 'The release was not delivered to the platform in time. Retry the deploy; if it fails again, contact support with the build ID.',
+    'RELEASE_TIMEOUT': 'The deploy did not finish in time. Check `loopscale status`, then retry the deploy.',
+    'PROGRESS_DEADLINE_EXCEEDED': 'The new version did not progress before its deadline. Check its logs with `loopscale logs --runtime`.',
   };
 
-  const message = knownReasons[reason]
-    ?? `Deploy failed: ${reason.toLowerCase().replace(/_/g, ' ')}. Check service logs for details.`;
-
+  // The code picks the advice; the text, when the API sends one, says what the
+  // pods reported and is shown as written.
+  const detail = text && text !== reason ? ` ${text}` : '';
+  const known = knownReasons[reason];
+  if (known) {
+    return `${known}${detail} Run: loopscale logs --build ${buildId}`;
+  }
+  if (detail) {
+    return `Deploy failed:${detail} Run: loopscale logs --build ${buildId}`;
+  }
+  const message = `Deploy failed: ${reason.toLowerCase().replace(/_/g, ' ')}. Check service logs for details.`;
   return `${message} Run: loopscale logs --build ${buildId}`;
 }
 
