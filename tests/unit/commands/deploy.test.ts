@@ -2230,6 +2230,95 @@ describe('DeployCommand', () => {
     });
   });
 
+  // The API carries the cause in reason_code and the text for the user in reason
+  // (loop-runtime#1435). The CLI branched on the text, which names the app and
+  // the probe, so it printed every failure through the lowercased fallback.
+  describe('terminal failures with a reason code', () => {
+    const streamOf = (type: string, data: Record<string, unknown>) =>
+      jest.fn().mockImplementation((_buildId: string, onEvent: (event: SSEEvent) => void) => {
+        onEvent({ type, data });
+        return { close: jest.fn() };
+      });
+    const errorsOf = (deps: DeployDeps) => (deps.writeError as jest.Mock).mock.calls.flat().join('\n');
+    const probeText = 'Release did not become healthy. web: readiness probe GET :3000/ready answered 404 (container web, 12 failures)';
+
+    it('maps the code and keeps the API text as written', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('deploy.sync_failed', {
+          deploy_id: 'd-1', status: 'failed', reason_code: 'HEALTH_PROBE_FAILED', reason: probeText,
+        }),
+      });
+      expect(await new DeployCommand(deps).execute({})).toBe(3);
+      const errors = errorsOf(deps);
+      expect(errors).toContain("Service didn't become healthy in time");
+      expect(errors).toContain(probeText);
+      expect(errors).not.toContain('release did not become healthy');
+    });
+
+    it('prints the text as written when the code is not one the CLI knows', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('deploy.sync_failed', { reason_code: 'SOME_NEW_CAUSE', reason: probeText }),
+      });
+      await new DeployCommand(deps).execute({});
+      expect(errorsOf(deps)).toContain(probeText);
+    });
+
+    it('carries reason_code in --json', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('deploy.sync_failed', { deploy_id: 'd-1', reason_code: 'SUPERSEDED', reason: 'Superseded by a newer deploy of this environment (b-2)' }),
+      });
+      await new DeployCommand(deps).execute({ json: true });
+      const parsed = JSON.parse((deps.writeTo as jest.Mock).mock.calls[0][0]);
+      expect(parsed.reason_code).toBe('SUPERSEDED');
+      expect(parsed.reason).toBe('Superseded by a newer deploy of this environment (b-2)');
+      expect(parsed.error).toMatch(/newer deploy/i);
+    });
+
+    // The release reaper ends a release that was never delivered with
+    // deploy.git_push_failed, and one in a state no other event names with
+    // deploy.failed. The CLI ignored both and waited for the stream to close.
+    it.each([
+      ['deploy.git_push_failed', 'DELIVERY_TIMEOUT'],
+      ['deploy.failed', 'RELEASE_TIMEOUT'],
+    ])('ends the deploy on %s', async (type, code) => {
+      const deps = createMockDeps({
+        connectSSE: streamOf(type, { deploy_id: 'd-1', status: 'failed', reason_code: code, reason: 'Release was READY for more than 5 minutes.' }),
+      });
+      expect(await new DeployCommand(deps).execute({})).toBe(3);
+      expect(errorsOf(deps)).toContain('Release was READY for more than 5 minutes.');
+    });
+
+    it('does not end the text of a delivery failure with two periods', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('deploy.delivery_failed', { reason_code: 'DELIVERY_FAILED', reason: 'The release could not be delivered. Retry the deploy.' }),
+      });
+      await new DeployCommand(deps).execute({});
+      expect(errorsOf(deps)).not.toContain('..');
+    });
+
+    it('says why a canary aborted without inventing the weight it reached', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('rollout.aborted', { reason: 'pod-unhealthy', reason_code: 'POD_UNHEALTHY', message: probeText }),
+      });
+      expect(await new DeployCommand(deps).execute({})).toBe(3);
+      const errors = errorsOf(deps);
+      expect(errors).toContain(`Canary deployment aborted: ${probeText}`);
+      expect(errors).not.toMatch(/\d+%/);
+    });
+
+    it('prints null for a weight the event does not carry in --json', async () => {
+      const deps = createMockDeps({
+        connectSSE: streamOf('rollout.aborted', { reason: 'pod-unhealthy', reason_code: 'POD_UNHEALTHY', message: 'pods crashed' }),
+      });
+      await new DeployCommand(deps).execute({ json: true });
+      const parsed = (deps.writeTo as jest.Mock).mock.calls.flat()
+        .map((line: string) => { try { return JSON.parse(line); } catch { return null; } })
+        .find((o: { code?: string } | null) => o?.code === 'CANARY_ABORTED');
+      expect(parsed.weight).toBeNull();
+      expect(parsed.reason_code).toBe('POD_UNHEALTHY');
+    });
+  });
+
   // A stream that ends before deploy.completed says nothing about the deploy.
   // The CLI exited 0 because the build had succeeded while --json printed
   // exit_code 3 and no status (staging, 2026-12-21). It now follows the build's
@@ -2311,7 +2400,7 @@ describe('DeployCommand', () => {
       const c = clock();
       const deps = createMockDeps({
         connectSSE: lostStream('stream.closed'),
-        getBuildStatus: jest.fn().mockResolvedValue({ status: 'FAILED', error_message: 'npm ci failed' }),
+        getBuildStatus: jest.fn().mockResolvedValue({ status: 'FAILED', error: 'npm ci failed' }),
         now: c.now,
         sleep: c.sleep,
       });
@@ -2322,6 +2411,8 @@ describe('DeployCommand', () => {
       const doc = lastJSON(deps);
       expect(doc.status).toBe('failed');
       expect(doc.exit_code).toBe(2);
+      // GET /api/v1/builds/{id} names the build's error "error" (loop-cli#133).
+      expect(doc.error).toContain('npm ci failed');
     });
 
     it('does not report success in human mode before the deploy is confirmed', async () => {
