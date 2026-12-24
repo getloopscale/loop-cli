@@ -42,7 +42,7 @@ export class ValidateCommand {
         ? yamlResult.problems.map((p) => ({ field: p.field, message: problemText(p) }))
         : [{ field: yamlResult.fileName, message: yamlResult.parseError }];
       if (opts.json) {
-        this.deps.writeTo(JSON.stringify({ valid: false, errors: problems, warnings: [], apps: 0 }));
+        this.deps.writeTo(JSON.stringify({ valid: false, errors: problems, warnings: [], apps: yamlResult.declaredApps?.length ?? 0 }));
       } else {
         for (const p of problems) {
           this.deps.writeError(`Error: ${p.message}`);

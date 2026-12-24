@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { DESCRIPTOR_FILE_NAME, DESCRIPTOR_FILE_NAMES } from '../adapters/loopscale-yaml';
 import { SUPPORTED_RUNTIMES } from '../adapters/descriptor-manifest';
+import { DescriptorError, parseDescriptor, problemText } from '../descriptor/descriptor';
 
 export interface InitDeps {
   cwd: string;
@@ -74,7 +75,16 @@ export class InitCommand {
     }
 
     const descriptor = { project, apps: { [app]: { path: '.', type: 'server', port, runtime, start } } };
-    fs.writeFileSync(target, yaml.dump(descriptor, { lineWidth: -1 }));
+    const content = yaml.dump(descriptor, { lineWidth: -1 });
+    // What init writes passes the schema a deploy reads it with, or is not written.
+    try {
+      parseDescriptor(content);
+    } catch (err) {
+      if (!(err instanceof DescriptorError)) throw err;
+      const problems = err.problems.length > 0 ? err.problems.map(problemText).join('; ') : err.reason;
+      return this.fail(opts, 'INVALID_CONFIG', `The ${DESCRIPTOR_FILE_NAME} these flags describe would be refused: ${problems}`);
+    }
+    fs.writeFileSync(target, content);
 
     if (opts.json) {
       this.deps.writeTo(JSON.stringify({ file: target, project, app, runtime, start, port }));

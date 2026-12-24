@@ -254,6 +254,25 @@ describe('DeployCommand', () => {
       });
     });
 
+    // The descriptor schema lets a push leave project out (the connected project
+    // names it); an upload names the project itself, so deploy needs one.
+    it('refuses a descriptor without a project before anything is uploaded', async () => {
+      const deps = createMockDeps({
+        findLoopScaleYaml: jest.fn().mockReturnValue({
+          path: '/project/loopscale.yaml',
+          fileName: 'loopscale.yaml',
+          content: { project: '', apps: { api: { path: '.', runtime: 'node', start: 'node server.js' } } },
+        }),
+      });
+
+      const code = await new DeployCommand(deps).execute({ json: true });
+
+      expect(code).toBe(1);
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('"code":"INVALID_CONFIG"'));
+      expect(deps.writeTo).toHaveBeenCalledWith(expect.stringContaining('declares no project'));
+      expect(deps.uploadSource).not.toHaveBeenCalled();
+    });
+
     it('exits with the code of a refused pack', async () => {
       const deps = createMockDeps({
         createSourceBundle: jest.fn().mockRejectedValue(new SourceArchiveError('b.js was packed as a SymbolicLink', 'SOURCE_CHANGED')),

@@ -169,6 +169,10 @@ export class DeployCommand {
     }
 
     const { content: config } = yamlResult;
+    if (!config.project) {
+      return exitWithError(this.deps, opts,
+        `${yamlResult.fileName ?? 'loopscale.yaml'} declares no project. Add project: <name> to it, the project this deploy goes to.`, 1, 'INVALID_CONFIG');
+    }
 
     // 4. Validate loopscale.yaml — run full validation BEFORE upload (instant feedback).
     const projectRoot = path.dirname(yamlResult.path);
