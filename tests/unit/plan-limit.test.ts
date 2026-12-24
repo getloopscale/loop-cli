@@ -65,6 +65,19 @@ describe('Plan Limit (402) Handling', () => {
       expect(error.message).toBe(refusal);
     });
 
+    // A suspended account has its plan; what it needs is to pay (getloopscale/loop-runtime#1388).
+    it('points a suspended account to the billing page to pay, not to change its plan', () => {
+      process.env.LOOPSCALE_DASHBOARD_URL = 'https://app.staging.getloopscale.com';
+      const refusal = 'This account is suspended: the renewal of its Pro plan is unpaid and its grace period ended on 2026-12-15. ' +
+        'Builds, deploys and changes to running apps are refused until the payment goes through. ' +
+        'Update the payment method on the billing page to continue.';
+      const error = ApiError.fromHttpStatus(402, refusal, 'ACCOUNT_SUSPENDED', '/billing');
+
+      expect(error.exitCode).toBe(3);
+      expect(error.code).toBe('ACCOUNT_SUSPENDED');
+      expect(error.message).toBe(`${refusal} See https://app.staging.getloopscale.com/billing to update the payment method.`);
+    });
+
     it('ignores an upgrade URL that is neither a path nor http(s)', () => {
       process.env.LOOPSCALE_DASHBOARD_URL = 'https://app.staging.getloopscale.com';
       const error = ApiError.fromHttpStatus(402, 'Plan limit reached.', 'PLAN_LIMIT_EXCEEDED', 'javascript:alert(1)');
