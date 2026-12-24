@@ -131,6 +131,19 @@ ajv.addKeyword({ keyword: 'x-pattern-hint', schemaType: 'string' });
 ajv.addKeyword({ keyword: 'x-not-hint', schemaType: 'string' });
 const validateSchema = ajv.compile(schema);
 
+/**
+ * Refuses the non-specific tag `!`. js-yaml keeps `! 123` as the text "123" while the
+ * API's YAML reader resolves it as the integer 123, so the two would read different
+ * values; the API refuses it, and so does this (#1375).
+ */
+function refuseNonSpecificTag(event: YAML.EventType, state: YAML.State): void {
+  // The typings leave out the tag and line js-yaml sets on its state.
+  const node = state as unknown as { tag: string | null; line: number };
+  if (event === 'close' && node.tag === '!') {
+    throw new Error(`line ${node.line + 1}: the non-specific tag ! is not supported`);
+  }
+}
+
 /** Parses a descriptor. Throws a DescriptorError when it is refused. */
 export function parseDescriptor(content: string | Buffer): Descriptor {
   const size = typeof content === 'string' ? Buffer.byteLength(content, 'utf8') : content.length;
@@ -141,7 +154,7 @@ export function parseDescriptor(content: string | Buffer): Descriptor {
   try {
     // CORE_SCHEMA is YAML 1.2's: null, booleans, integers, floats and strings. The API
     // resolves scalars the same way (no dates, no `<<` merges, `yes` is a string).
-    instance = YAML.load(content.toString(), { schema: YAML.CORE_SCHEMA }) ?? null;
+    instance = YAML.load(content.toString(), { schema: YAML.CORE_SCHEMA, listener: refuseNonSpecificTag }) ?? null;
   } catch (err) {
     throw new DescriptorError(`is not valid YAML: ${(err as Error).message}`, []);
   }
