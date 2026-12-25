@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Changed
 - A 409 other than `DEPLOY_IN_PROGRESS` is shown with the API's code and message, in `--json` too, instead of "Another operation is in progress" and code `DEPLOY_IN_PROGRESS` (#144, getloopscale/loop-runtime#1441). `promote`, `rollback` and `scale` print a conflict of state, such as `INVALID_TRANSITION`, as the API wrote it; a 409 without a code is `CONFLICT`. `project create` takes only `PROJECT_EXISTS` as a project that already exists, and `cancel` only `BUILD_ALREADY_COMPLETED` as a build that ended.
 - A lock timeout, which the API now answers as 503 `LOCK_TIMEOUT` with `Retry-After`, is sent again after the wait the API asks for. Once the repeats run out the command prints the API's message, which says which lock was busy, and exits 3 with code `LOCK_TIMEOUT`; when an earlier attempt may have completed, it says so (#144, getloopscale/loop-runtime#1441).
