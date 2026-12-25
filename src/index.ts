@@ -15,7 +15,7 @@ import { initTracing, shutdownTracing, getTracer, SpanStatusCode } from './traci
 
 import { ConfigStore } from './config/store';
 import { getDefaultApiUrl, getCloudUrl, isApiUrlSet, ApiUrlNotSetError } from './config/constants';
-import { ApiClient } from './api/client';
+import { ApiClient, abortPendingRequests } from './api/client';
 import { Formatter } from './output/formatter';
 import { ensureFreshToken } from './auth/token-refresh';
 
@@ -59,6 +59,8 @@ process.on('SIGTERM', () => { runCleanup(); process.exit(143); });
 async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      // The command reports the timeout; nothing it started may act after that.
+      abortPendingRequests();
       reject(new Error(message));
     }, ms);
     promise
