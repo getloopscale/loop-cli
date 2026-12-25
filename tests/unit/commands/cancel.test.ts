@@ -104,6 +104,36 @@ describe('CancelCommand', () => {
     });
   });
 
+  describe('a 409 that is not a completed build', () => {
+    // getloopscale/loop-runtime#1441: only BUILD_ALREADY_COMPLETED says the build ended.
+    it('reports the API code and message', async () => {
+      const deps = createMockDeps({
+        cancelBuild: jest.fn().mockRejectedValue(new ApiError('lock busy', 3, 409, 'LOCK_TIMEOUT')),
+      });
+      const cmd = new CancelCommand(deps);
+
+      const exitCode = await cmd.execute('bld-running1');
+
+      expect(exitCode).toBe(3);
+      const out = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
+      expect(out).not.toContain('already completed');
+      expect(out).toContain('lock busy');
+    });
+
+    it('does not read a 409 without a code as a completed build', async () => {
+      const deps = createMockDeps({
+        cancelBuild: jest.fn().mockRejectedValue(new ApiError('State conflict', 3, 409, 'CONFLICT')),
+      });
+      const cmd = new CancelCommand(deps);
+
+      await cmd.execute('bld-running1');
+
+      const out = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
+      expect(out).not.toContain('already completed');
+      expect(out).toContain('State conflict');
+    });
+  });
+
   describe('build already completed', () => {
     it('should return exit code 3 when build already completed (409)', async () => {
       const deps = createMockDeps({

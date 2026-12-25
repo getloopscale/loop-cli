@@ -120,7 +120,7 @@ export function registerDeployCommands(deps: CommandDeps): void {
           return result.secrets.map((s) => s.name);
         },
         getBuildStatus: async (buildId: string) => {
-          const result = await apiClient.get<{ status: string; error_message?: string }>(
+          const result = await apiClient.get<{ status: string; error?: string }>(
             `/api/v1/builds/${encodeURIComponent(buildId)}`
           );
           return result;

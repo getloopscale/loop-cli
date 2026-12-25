@@ -169,6 +169,10 @@ export class DeployCommand {
     }
 
     const { content: config } = yamlResult;
+    if (!config.project) {
+      return exitWithError(this.deps, opts,
+        `${yamlResult.fileName ?? 'loopscale.yaml'} declares no project. Add project: <name> to it, the project this deploy goes to.`, 1, 'INVALID_CONFIG');
+    }
 
     // 4. Validate loopscale.yaml — run full validation BEFORE upload (instant feedback).
     const projectRoot = path.dirname(yamlResult.path);
@@ -807,10 +811,16 @@ export class DeployCommand {
       return true;
     }
 
-    if (event.type === 'deploy.sync_failed') {
+    // The release reaper ends a release with deploy.git_push_failed when it was never
+    // delivered and with deploy.failed in any other state; both end the deploy as a
+    // failed sync does (loop-runtime#1435).
+    if (event.type === 'deploy.sync_failed' || event.type === 'deploy.git_push_failed' || event.type === 'deploy.failed') {
       const data = event.data as Record<string, unknown>;
-      const rawReason = String(data.reason ?? 'sync failed');
-      const userMessage = mapSyncFailureReason(rawReason, buildResult.build_id);
+      // reason_code picks the advice; reason is the API's text. The release reaper
+      // wrote its text under error before loop-runtime#1435.
+      const reasonCode = typeof data.reason_code === 'string' ? data.reason_code : '';
+      const rawReason = String(data.reason ?? data.error ?? 'sync failed');
+      const userMessage = mapSyncFailureReason(reasonCode || rawReason, buildResult.build_id, rawReason);
       const tailLines = await maybeRenderAutoTail(
         this.deps.fetchRecentBuildLogs,
         buildResult.build_id,
@@ -822,6 +832,7 @@ export class DeployCommand {
           code: 'DEPLOY_FAILED',
           error: userMessage,
           reason: rawReason,
+          reason_code: reasonCode || null,
           exit_code: 3,
           deploy_id: data.deploy_id ?? null,
           build_id: buildResult.build_id,
@@ -842,7 +853,7 @@ export class DeployCommand {
     // (deploy failure per Rule 4) and a product-language message.
     if (event.type === 'deploy.delivery_failed') {
       const data = event.data as Record<string, unknown>;
-      const reason = sanitizeBuildError(String(data.reason ?? 'the release could not be delivered'));
+      const reason = sanitizeBuildError(String(data.reason ?? 'the release could not be delivered')).replace(/\.+$/, '');
       const userMessage = `Deploy failed: ${reason}. The build succeeded, but the new release could not be rolled out.`;
       const tailLines = await maybeRenderAutoTail(
         this.deps.fetchRecentBuildLogs,
@@ -902,15 +913,19 @@ export class DeployCommand {
       const data = event.data as Record<string, unknown>;
       const reason = typeof data.reason === 'string' ? data.reason : 'unknown';
       const message = typeof data.message === 'string' ? data.message : '';
-      const weight = typeof data.weight === 'number' ? data.weight : 0;
+      // The API leaves the weight out when it did not observe it (loop-runtime#1436).
+      const weight = typeof data.weight === 'number' ? data.weight : null;
+      const where = weight === null ? '' : ` at ${weight}%`;
+      const reasonCode = typeof data.reason_code === 'string' ? data.reason_code : null;
       const userMessage = message
-        ? `Canary deployment aborted at ${weight}%: ${message}`
-        : `Canary deployment aborted at ${weight}% (reason: ${reason})`;
+        ? `Canary deployment aborted${where}: ${message}`
+        : `Canary deployment aborted${where} (reason: ${reason})`;
       if (opts.json) {
         this.deps.writeTo(JSON.stringify({
           code: 'CANARY_ABORTED',
           error: userMessage,
           reason,
+          reason_code: reasonCode,
           weight,
           exit_code: 3,
           build_id: buildResult.build_id,
@@ -989,7 +1004,7 @@ export class DeployCommand {
       }
       if (last) {
         if (last.status === 'FAILED' || last.status === 'CANCELLED') {
-          return report(EXIT_CODES.BUILD_FAILED, 'failed', `Build failed: ${last.error_message ?? 'unknown error'}. Run: loopscale logs --build ${buildId}`,
+          return report(EXIT_CODES.BUILD_FAILED, 'failed', `Build failed: ${last.error ?? 'unknown error'}. Run: loopscale logs --build ${buildId}`,
             { code: 'BUILD_FAILED' });
         }
         const deployStatus = last.deploy_status ?? '';

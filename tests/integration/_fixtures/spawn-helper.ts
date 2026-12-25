@@ -20,6 +20,9 @@ import * as os from 'os';
 
 export const BIN_PATH = path.resolve(__dirname, '../../../bin/loopscale');
 
+/** The default cap on one CLI run, in milliseconds. */
+export const SPAWN_TIMEOUT_MS = 30_000;
+
 export interface SpawnLoopScaleOptions {
   /** Subcommand args, e.g. ['status', '--json']. */
   args: string[];
@@ -29,8 +32,8 @@ export interface SpawnLoopScaleOptions {
   cwd?: string;
   /** Stdin contents to feed the child. */
   input?: string;
-  /** Wall-clock cap (ms). Default 30s — generous for fork + spawn but
-   * far below Jest's per-test 5min ceiling. */
+  /** Wall-clock cap (ms). Default SPAWN_TIMEOUT_MS. The integration tests' own
+   * timeout is twice that (test-timeout.ts). */
   timeoutMs?: number;
 }
 
@@ -86,7 +89,7 @@ export function spawnLoopScale(opts: SpawnLoopScaleOptions): Promise<SpawnLoopSc
     CI: 'true',
     ...opts.env,
   };
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const timeoutMs = opts.timeoutMs ?? SPAWN_TIMEOUT_MS;
 
   return new Promise<SpawnLoopScaleResult>((resolve) => {
     const child = spawn('node', [BIN_PATH, ...opts.args], {
@@ -165,7 +168,7 @@ export function spawnLoopScaleSync(opts: SpawnLoopScaleOptions): SpawnLoopScaleR
     cwd: opts.cwd ?? tmpHome,
     input: opts.input,
     encoding: 'utf-8',
-    timeout: opts.timeoutMs ?? 30_000,
+    timeout: opts.timeoutMs ?? SPAWN_TIMEOUT_MS,
   });
 
   return {
@@ -260,25 +263,21 @@ export function writeFakeAuthConfig(
 
 /**
  * Write a minimal `loopscale.yaml` to tmpHome cwd so commands needing project
- * context resolve it. Single-app, single-env starter shape.
+ * context resolve it. One server app.
  */
 export function writeFakeLoopScaleYaml(
   tmpHome: string,
-  overrides: { project?: string; env?: string } = {},
+  overrides: { project?: string } = {},
 ): void {
   const project = overrides.project ?? 'test-project';
-  const env = overrides.env ?? 'production';
   const yaml = `version: 1
 project: ${project}
 apps:
   api:
     path: .
-    framework: custom
     type: server
-    build: dockerfile
-environments:
-  ${env}:
-    plan: starter
+    runtime: node
+    start: node index.js
 `;
   fs.writeFileSync(path.join(tmpHome, 'loopscale.yaml'), yaml);
 }

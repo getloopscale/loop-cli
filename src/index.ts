@@ -15,7 +15,7 @@ import { initTracing, shutdownTracing, getTracer, SpanStatusCode } from './traci
 
 import { ConfigStore } from './config/store';
 import { getDefaultApiUrl, getCloudUrl, isApiUrlSet, ApiUrlNotSetError } from './config/constants';
-import { ApiClient } from './api/client';
+import { ApiClient, abortPendingRequests, beginCommandRequests } from './api/client';
 import { Formatter } from './output/formatter';
 import { ensureFreshToken } from './auth/token-refresh';
 
@@ -56,10 +56,36 @@ function runCleanup(): void {
 process.on('SIGINT', () => { runCleanup(); process.exit(130); });
 process.on('SIGTERM', () => { runCleanup(); process.exit(143); });
 
-async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+// Whether the running command already reported its result because it timed out.
+let outputClosed = false;
+
+/** Writes a line of the running command's output, unless the command already timed out. */
+export function writeOutput(msg: string): void {
+  if (!outputClosed) process.stdout.write(msg + '\n');
+}
+
+/** Writes a line of the running command's errors, unless the command already timed out. */
+export function writeErrorOutput(msg: string): void {
+  if (!outputClosed) process.stderr.write(msg + '\n');
+}
+
+/**
+ * Rejects with `message` when the command takes longer than `ms`. The caller's handler for the
+ * rejection reports the timeout; after it ran, nothing the command started may act or write
+ * (getloopscale/loop-runtime#1441): its requests are aborted and its output is dropped, so the
+ * abort it sees is not reported as a second result. The handler runs before that only when it
+ * is attached to the returned promise itself (`.catch` on it, or `await` it in a `try`): a
+ * `.then` between them, or an `async` wrapper here, would run it a tick too late.
+ */
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(message));
+      // Queued after the handlers the rejection runs, which write the timeout.
+      queueMicrotask(() => {
+        outputClosed = true;
+        abortPendingRequests();
+      });
     }, ms);
     promise
       .then((value) => {
@@ -113,12 +139,8 @@ export function createProgram(): Command {
 
   const configStore = ConfigStore.default();
   const isCI = Formatter.detectCI();
-  const writeTo = (msg: string): void => {
-    process.stdout.write(msg + '\n');
-  };
-  const writeError = (msg: string): void => {
-    process.stderr.write(msg + '\n');
-  };
+  const writeTo = writeOutput;
+  const writeError = writeErrorOutput;
 
   // Token refresh callback — used by ApiClient when a 401 is received.
   // CHG-2026-04-23-AUDIT-16: ensureFreshToken no longer writes to stderr;
@@ -290,6 +312,9 @@ export const program = createProgram();
  * keeps its own error handling.
  */
 export async function run(cli: Command, argv: string[]): Promise<void> {
+  // A command that timed out before in this process does not silence or stop this one.
+  outputClosed = false;
+  beginCommandRequests();
   throwInsteadOfExiting(cli);
   initTracing();
   try {

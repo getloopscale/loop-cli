@@ -205,7 +205,9 @@ describe('ApiClient', () => {
       }
     });
 
-    it('409 without parseable body → falls back to default message', async () => {
+    // A 409 without a code says nothing of a deploy: it is a conflict of state, shown as one
+    // (getloopscale/loop-runtime#1441).
+    it('409 without parseable body → a conflict of state, not a deploy in progress', async () => {
       const fn = async (_url: string, _init?: RequestInit) => {
         return {
           ok: false,
@@ -226,9 +228,18 @@ describe('ApiClient', () => {
         const apiErr = err as ApiError;
         expect(apiErr.exitCode).toBe(3);
         expect(apiErr.statusCode).toBe(409);
-        expect(apiErr.message).toContain('already in progress');
-        expect(apiErr.message).toContain('try again later');
+        expect(apiErr.code).toBe('CONFLICT');
+        expect(apiErr.message).not.toContain('deploy');
       }
+    });
+
+    it('409 with a message and no code → the message, as a conflict of state', async () => {
+      const fetchFn = fakeFetch(409, { message: 'State conflict' });
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 0 });
+
+      await expect(client.post('/api/v1/projects/app/rollback', {})).rejects.toMatchObject({
+        exitCode: 3, statusCode: 409, code: 'CONFLICT', message: 'State conflict',
+      });
     });
 
     it('422 → surfaces server-side error message verbatim (Rule 8 fail-clear)', async () => {
@@ -344,6 +355,72 @@ describe('ApiClient', () => {
         expect(err).toBeInstanceOf(ApiError);
         expect((err as ApiError).exitCode).toBe(3);
       }
+    });
+  });
+
+  describe('lock contention and conflicts of state (getloopscale/loop-runtime#1441)', () => {
+    it('sends a POST without an Idempotency-Key again after a 503 LOCK_TIMEOUT with Retry-After', async () => {
+      let callCount = 0;
+      const fetchFn = async (): Promise<Response> => {
+        callCount++;
+        if (callCount === 1) {
+          return {
+            ok: false, status: 503, headers: new Headers({ 'Retry-After': '0' }),
+            json: async () => ({ code: 'LOCK_TIMEOUT', message: 'could not acquire environment lock within timeout' }),
+          } as Response;
+        }
+        return { ok: true, status: 202, headers: new Headers(), json: async () => ({ status: 'in_progress' }) } as Response;
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      const result = await client.post<{ status: string }>('/api/v1/projects/app/rollback', {});
+
+      expect(result.status).toBe('in_progress');
+      expect(callCount).toBe(2);
+    });
+
+    it('shows the API message of a lock timeout when the repeats run out', async () => {
+      const message = 'another deploy of this account is adding a project; send the request again in a few seconds';
+      const fetchFn = fakeFetch(503, { code: 'LOCK_TIMEOUT', message }, { 'Retry-After': '0' });
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 0 });
+
+      await expect(client.post('/api/v1/projects/app/rollback', {})).rejects.toMatchObject({
+        exitCode: 3, statusCode: 503, code: 'LOCK_TIMEOUT', message,
+      });
+    });
+
+    it('does not let a final lock timeout hide an earlier attempt that may have acted', async () => {
+      let calls = 0;
+      const fetchFn = async (): Promise<Response> => {
+        calls++;
+        if (calls === 1) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+        return {
+          ok: false, status: 503, headers: new Headers({ 'Retry-After': '0' }),
+          json: async () => ({ code: 'LOCK_TIMEOUT', message: 'another change to this environment holds its lock; send the request again in a moment' }),
+        } as Response;
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      await expect(client.del('/v1/sandboxes/sb-1')).rejects.toMatchObject({
+        code: 'LOCK_TIMEOUT',
+        message: expect.stringContaining('An earlier attempt may have'),
+      });
+      expect(calls).toBe(2);
+    });
+
+    it('shows a 409 that is not a deploy in progress as the server wrote it', async () => {
+      const fetchFn = fakeFetch(409, {
+        code: 'INVALID_TRANSITION',
+        message: 'environment production is ROLLING_BACK; it cannot start a rollback',
+      });
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 0 });
+
+      await expect(client.post('/api/v1/projects/app/rollback', {})).rejects.toMatchObject({
+        exitCode: 3,
+        statusCode: 409,
+        code: 'INVALID_TRANSITION',
+        message: 'environment production is ROLLING_BACK; it cannot start a rollback',
+      });
     });
   });
 

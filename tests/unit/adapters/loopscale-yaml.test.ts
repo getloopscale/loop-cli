@@ -2,373 +2,44 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { descriptorsAbove, parseLoopScaleYaml } from '../../../src/adapters/loopscale-yaml';
+import { DescriptorError } from '../../../src/descriptor/descriptor';
 
+// The schema and its rules are pinned field by field by the corpus shared with the API
+// (tests/contract/descriptor-corpus.test.ts); these cases pin what parseLoopScaleYaml
+// adds on top of it.
 describe('parseLoopScaleYaml', () => {
-  it('should parse project name', () => {
-    const yaml = `project: my-app\napps:\n  api:\n    path: ./api\n    port: 3000\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.project).toBe('my-app');
-  });
+  const app = 'apps:\n  web:\n    runtime: node\n    start: node server.js\n';
 
-  it('should parse app with type, framework, port', () => {
-    const yaml = `project: my-app\napps:\n  api:\n    type: server\n    framework: nestjs\n    path: apps/api\n    port: 3000\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api).toEqual({
-      type: 'server',
-      framework: 'nestjs',
-      path: 'apps/api',
-      port: 3000,
+  it('returns the descriptor as written, with the project', () => {
+    expect(parseLoopScaleYaml(`project: my-app\n${app}    port: 3000\n    secrets: [API_KEY]\n`)).toEqual({
+      project: 'my-app',
+      apps: { web: { runtime: 'node', start: 'node server.js', port: 3000, secrets: ['API_KEY'] } },
     });
   });
 
-  it('should parse secrets without leading dash or spaces', () => {
-    const yaml = [
-      'project: dogfood-saas',
-      'apps:',
-      '  api:',
-      '    type: server',
-      '    path: apps/api',
-      '    port: 3000',
-      '    secrets:',
-      '      - DATABASE_URL',
-      '      - JWT_SECRET',
-      '  worker:',
-      '    type: worker',
-      '    path: apps/worker',
-      '    port: null',
-      '    secrets:',
-      '      - DATABASE_URL',
-      '      - REDIS_URL',
-    ].join('\n');
-
-    const result = parseLoopScaleYaml(yaml);
-
-    expect(result.apps.api.secrets).toEqual(['DATABASE_URL', 'JWT_SECRET']);
-    expect(result.apps.worker.secrets).toEqual(['DATABASE_URL', 'REDIS_URL']);
+  it('gives a descriptor with no project an empty one', () => {
+    expect(parseLoopScaleYaml(app).project).toBe('');
   });
 
-  it('should parse multiple apps', () => {
-    const yaml = [
-      'project: dogfood-saas',
-      'apps:',
-      '  api:',
-      '    type: server',
-      '    framework: nestjs',
-      '    path: apps/api',
-      '    port: 3000',
-      '  gateway:',
-      '    type: server',
-      '    framework: express',
-      '    path: apps/gateway',
-      '    port: 4000',
-      '  worker:',
-      '    type: worker',
-      '    framework: node',
-      '    path: apps/worker',
-      '  web:',
-      '    type: frontend',
-      '    framework: nextjs',
-      '    path: apps/web',
-    ].join('\n');
-
-    const result = parseLoopScaleYaml(yaml);
-
-    expect(Object.keys(result.apps)).toEqual(['api', 'gateway', 'worker', 'web']);
-    expect(result.apps.worker.type).toBe('worker');
-    expect(result.apps.web.type).toBe('frontend');
+  it('refuses malformed YAML', () => {
+    expect(() => parseLoopScaleYaml('apps:\n  web: [unclosed\n')).toThrow(/^is not valid YAML: /);
   });
 
-  it('should throw for malformed yaml', () => {
-    const yaml = 'this is not valid yaml for loopscale';
-    expect(() => parseLoopScaleYaml(yaml)).toThrow('could not parse loopscale.yaml');
-  });
-
-  it('should handle app without secrets', () => {
-    const yaml = `project: test\napps:\n  api:\n    path: .\n    port: 3000\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.secrets).toBeUndefined();
-  });
-
-  // ---------------------------------------------------------------------------
-  // Schema v2 fields
-  // ---------------------------------------------------------------------------
-
-  it('should parse version field', () => {
-    const yaml = `version: 1\nproject: my-app\napps:\n  api:\n    path: .\n    port: 3000\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.version).toBe(1);
-  });
-
-  it('should parse ignore field', () => {
-    const yaml = [
-      'version: 1',
-      'project: my-app',
-      'ignore:',
-      '  - node_modules',
-      '  - .git',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.ignore).toEqual(['node_modules', '.git']);
-  });
-
-  it('should parse build strategy', () => {
-    const yaml = `version: 1\nproject: my-app\napps:\n  api:\n    path: .\n    port: 3000\n    build: dockerfile\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.build).toBe('dockerfile');
-  });
-
-  it('should parse dockerfile field', () => {
-    const yaml = `version: 1\nproject: my-app\napps:\n  api:\n    path: .\n    port: 3000\n    build: dockerfile\n    dockerfile: Dockerfile.prod\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.dockerfile).toBe('Dockerfile.prod');
-  });
-
-  it('should parse env field', () => {
-    const yaml = [
-      'version: 1',
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    env:',
-      '      NODE_ENV: production',
-      '      LOG_LEVEL: info',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.env).toEqual({ NODE_ENV: 'production', LOG_LEVEL: 'info' });
-  });
-
-  it('should reject invalid build strategy', () => {
-    const yaml = `version: 1\nproject: my-app\napps:\n  api:\n    path: .\n    port: 3000\n    build: invalid\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.build).toBeUndefined(); // invalid values are ignored
-  });
-
-  it('should roundtrip all v2 fields', () => {
-    const yaml = [
-      'version: 1',
-      'project: roundtrip-test',
-      'ignore:',
-      '  - "*.tmp"',
-      'apps:',
-      '  api:',
-      '    path: apps/api',
-      '    framework: express',
-      '    type: server',
-      '    port: 3000',
-      '    build: buildpack',
-      '    env:',
-      '      NODE_ENV: production',
-      '    secrets:',
-      '      - DATABASE_URL',
-      '  worker:',
-      '    path: apps/worker',
-      '    framework: node',
-      '    type: worker',
-      '    port: null',
-      '    build: dockerfile',
-      '    dockerfile: Dockerfile.worker',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-
-    expect(result.version).toBe(1);
-    expect(result.project).toBe('roundtrip-test');
-    expect(result.ignore).toEqual(['*.tmp']);
-    expect(result.apps.api.build).toBe('buildpack');
-    expect(result.apps.api.env).toEqual({ NODE_ENV: 'production' });
-    expect(result.apps.api.secrets).toEqual(['DATABASE_URL']);
-    expect(result.apps.worker.build).toBe('dockerfile');
-    expect(result.apps.worker.dockerfile).toBe('Dockerfile.worker');
-    expect(result.apps.worker.type).toBe('worker');
-  });
-
-  it('should handle legacy yaml without v2 fields', () => {
-    const yaml = `project: legacy\napps:\n  api:\n    path: .\n    port: 3000\n`;
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.version).toBeUndefined();
-    expect(result.ignore).toBeUndefined();
-    expect(result.apps.api.build).toBeUndefined();
-    expect(result.apps.api.env).toBeUndefined();
-  });
-
-  // ---------------------------------------------------------------------------
-  // Scaling fields
-  // ---------------------------------------------------------------------------
-
-  it('should parse replicas field', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    replicas: 3',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.replicas).toBe(3);
-  });
-
-  // B15 (MEET-2026-04-23-059): parser must PRESERVE invalid values so the
-  // validator can reject them explicitly. Silent-drop made errors invisible.
-  it('should preserve invalid replicas (< 1) for the validator to reject', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    replicas: 0',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.replicas).toBe(0);
-  });
-
-  it('should preserve autoscaling.max < min for the validator to reject (B15)', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      min: 5',
-      '      max: 2',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toBeDefined();
-    expect(result.apps.api.autoscaling!.min).toBe(5);
-    expect(result.apps.api.autoscaling!.max).toBe(2);
-  });
-
-  it('should parse autoscaling configuration', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      min: 2',
-      '      max: 10',
-      '      targetCPU: 75',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toEqual({
-      min: 2,
-      max: 10,
-      targetCPU: 75,
-    });
-  });
-
-  it('should parse partial autoscaling (only min)', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      min: 2',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toBeDefined();
-    expect(result.apps.api.autoscaling!.min).toBe(2);
-    expect(result.apps.api.autoscaling!.max).toBeUndefined();
-    expect(result.apps.api.autoscaling!.targetCPU).toBeUndefined();
-  });
-
-  // B15 (MEET-2026-04-23-059): parser must PRESERVE invalid targetCPU for the
-  // validator to reject. The validator owns all range decisions.
-  it('should preserve invalid targetCPU for the validator to reject', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      targetCPU: 150',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toBeDefined();
-    expect(result.apps.api.autoscaling!.targetCPU).toBe(150);
-  });
-
-  it('should not include autoscaling when not specified', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toBeUndefined();
-    expect(result.apps.api.replicas).toBeUndefined();
-  });
-
-  it('should parse autoscaling with cooldown field', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      min: 0',
-      '      max: 5',
-      '      targetCPU: 80',
-      '      cooldown: 600',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toEqual({
-      min: 0,
-      max: 5,
-      targetCPU: 80,
-      cooldown: 600,
-    });
-  });
-
-  it('should parse autoscaling without cooldown (undefined)', () => {
-    const yaml = [
-      'project: my-app',
-      'apps:',
-      '  api:',
-      '    path: .',
-      '    port: 3000',
-      '    autoscaling:',
-      '      min: 0',
-      '      max: 5',
-    ].join('\n');
-    const result = parseLoopScaleYaml(yaml);
-    expect(result.apps.api.autoscaling).toBeDefined();
-    expect(result.apps.api.autoscaling!.cooldown).toBeUndefined();
-  });
-
-  it('keeps the runtime and the start command of an app', () => {
-    const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n    runtime: node\n    start: node server.js\n');
-    expect(result.apps.web).toMatchObject({ runtime: 'node', start: 'node server.js', port: 8080 });
-  });
-
-  it('keeps the healthcheck of an app', () => {
-    const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n    runtime: node\n    start: node server.js\n    healthcheck: /ready\n');
-    expect(result.apps.web.healthcheck).toBe('/ready');
-  });
-
-  it('leaves the healthcheck out when the app declares none', () => {
-    const result = parseLoopScaleYaml('project: hello\napps:\n  web:\n    path: .\n    port: 8080\n');
-    expect(result.apps.web).not.toHaveProperty('healthcheck');
+  it('refuses every field the platform does not read, and names each', () => {
+    let refusal: unknown;
+    try {
+      parseLoopScaleYaml(`${app}    framework: express\n    build: dockerfile\n`);
+    } catch (err) {
+      refusal = err;
+    }
+    expect(refusal).toBeInstanceOf(DescriptorError);
+    expect((refusal as DescriptorError).problems).toEqual([
+      { field: 'apps.web.build', message: 'unknown field' },
+      { field: 'apps.web.framework', message: 'unknown field' },
+    ]);
   });
 });
 
-// The push deploy reads the first of DESCRIPTOR_FILE_NAMES the archive holds. A deploy
-// that found a lower one records where the higher ones were absent, and refuses an
-// archive that holds one of them: the platform would read that one, not the one planned.
 describe('descriptorsAbove', () => {
   it('names the descriptors read before loopzero.yaml in its directory', () => {
     expect(descriptorsAbove('/project/loopzero.yaml')).toEqual(['/project/loopscale.yaml']);
