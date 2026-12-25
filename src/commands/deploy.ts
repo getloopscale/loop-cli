@@ -796,9 +796,13 @@ export class DeployCommand {
         { jsonMode: opts.json },
       );
       if (opts.json) {
+        // reason_code is the API's stable code for why the build failed (a refused deploy
+        // names its refusal here); a script branches on it, never on the error text.
+        const reasonCode = typeof data.reason_code === 'string' && data.reason_code !== '' ? data.reason_code : undefined;
         this.deps.writeTo(JSON.stringify({
           code: 'BUILD_FAILED',
           error: errorMsg,
+          ...(reasonCode ? { reason_code: reasonCode } : {}),
           exit_code: 2,
           build_id: buildResult.build_id,
           suggestion,
