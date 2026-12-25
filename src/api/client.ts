@@ -97,13 +97,18 @@ function retryAfterMs(value: string | null | undefined, nowMs: number): number |
 
 /**
  * Aborts the requests of the running command when it gives up (getloopscale/loop-runtime#1441).
- * A CLI process runs one command, so one controller serves every client: once the command's
- * timeout fires, the request in flight is aborted and no repeat is sent, so a command never
- * reports a timeout and then acts.
+ * A CLI process runs one command at a time, so one controller serves every client: once the
+ * command's timeout fires, the request in flight is aborted and no repeat is sent, so a
+ * command never reports a timeout and then acts.
  */
-const pendingRequests = new AbortController();
+let pendingRequests = new AbortController();
 
-/** Stops every request of this process: the one in flight and any repeat not yet sent. */
+/** Starts the requests of a new command, which the previous command giving up does not stop. */
+export function beginCommandRequests(): void {
+  pendingRequests = new AbortController();
+}
+
+/** Stops every request of the running command: the one in flight and any repeat not yet sent. */
 export function abortPendingRequests(): void {
   pendingRequests.abort(new Error('The command gave up waiting for the API.'));
 }
@@ -353,6 +358,7 @@ export class ApiClient {
     body?: Record<string, unknown>,
     extraHeaders?: Record<string, string>,
     isRetryAfterRefresh = false,
+    earlierMayHaveActed = false,
   ): Promise<T> {
     const headers: Record<string, string> = {
       'Correlation-ID': randomUUID(),
@@ -378,7 +384,8 @@ export class ApiClient {
     let serverDelayMs: number | undefined;
     // Whether an earlier attempt may have reached the server and acted: a timeout, a dropped
     // connection or a 502/504. A 429, a 503 with Retry-After or a refused connection did not.
-    let mayHaveActed = false;
+    // The attempts before a token refresh count too.
+    let mayHaveActed = earlierMayHaveActed;
 
     const gaveUp = pendingRequests.signal;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
@@ -412,13 +419,16 @@ export class ApiClient {
           } catch {
             /* ignore parse errors */
           }
+          // A body cut short by the abort reads as a parse error: the command gave up, and a
+          // refresh or a repeat must not follow.
+          gaveUp.throwIfAborted();
 
           // 401 + onUnauthorized callback → attempt token refresh once
           if (res.status === 401 && this.onUnauthorized && !isRetryAfterRefresh) {
             const newToken = await this.onUnauthorized();
             if (newToken) {
               this.token = newToken;
-              return this.request<T>(method, path, body, extraHeaders, true);
+              return this.request<T>(method, path, body, extraHeaders, true, mayHaveActed);
             }
           }
 

@@ -119,6 +119,19 @@ describe('CancelCommand', () => {
       expect(out).not.toContain('already completed');
       expect(out).toContain('lock busy');
     });
+
+    it('does not read a 409 without a code as a completed build', async () => {
+      const deps = createMockDeps({
+        cancelBuild: jest.fn().mockRejectedValue(new ApiError('State conflict', 3, 409, 'CONFLICT')),
+      });
+      const cmd = new CancelCommand(deps);
+
+      await cmd.execute('bld-running1');
+
+      const out = (deps.writeError as jest.Mock).mock.calls.map((c: string[]) => c[0]).join('\n');
+      expect(out).not.toContain('already completed');
+      expect(out).toContain('State conflict');
+    });
   });
 
   describe('build already completed', () => {
