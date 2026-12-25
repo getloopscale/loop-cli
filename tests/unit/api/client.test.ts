@@ -347,6 +347,59 @@ describe('ApiClient', () => {
     });
   });
 
+  describe('lock contention and conflicts of state (getloopscale/loop-runtime#1441)', () => {
+    it('sends a POST without an Idempotency-Key again after a 503 LOCK_TIMEOUT with Retry-After', async () => {
+      let callCount = 0;
+      const fetchFn = async (): Promise<Response> => {
+        callCount++;
+        if (callCount === 1) {
+          return {
+            ok: false, status: 503, headers: new Headers({ 'Retry-After': '0' }),
+            json: async () => ({ code: 'LOCK_TIMEOUT', message: 'could not acquire environment lock within timeout' }),
+          } as Response;
+        }
+        return { ok: true, status: 202, headers: new Headers(), json: async () => ({ status: 'in_progress' }) } as Response;
+      };
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 1 });
+
+      const result = await client.post<{ status: string }>('/api/v1/projects/app/rollback', {});
+
+      expect(result.status).toBe('in_progress');
+      expect(callCount).toBe(2);
+    });
+
+    it('says a lock timeout did nothing when the repeats run out', async () => {
+      const fetchFn = fakeFetch(
+        503,
+        { code: 'LOCK_TIMEOUT', message: 'could not acquire environment lock within timeout' },
+        { 'Retry-After': '0' },
+      );
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 0 });
+
+      await expect(client.post('/api/v1/projects/app/rollback', {})).rejects.toMatchObject({
+        exitCode: 3,
+        statusCode: 503,
+        code: 'LOCK_TIMEOUT',
+        message: expect.stringContaining('nothing was done'),
+      });
+    });
+
+    it('shows a 409 that is not a deploy in progress as the server wrote it', async () => {
+      const fetchFn = fakeFetch(409, {
+        code: 'INVALID_TRANSITION',
+        message: 'environment production is ROLLING_BACK; it cannot start a rollback',
+      });
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 0 });
+
+      await expect(client.post('/api/v1/projects/app/rollback', {})).rejects.toMatchObject({
+        exitCode: 3,
+        statusCode: 409,
+        code: 'INVALID_TRANSITION',
+        message: 'environment production is ROLLING_BACK; it cannot start a rollback',
+      });
+    });
+  });
+
   describe('retry on transient errors', () => {
     it('should retry on 503 and succeed on second attempt', async () => {
       let callCount = 0;
