@@ -191,11 +191,20 @@ export class ApiError extends Error {
       );
     }
     if (status === 409) {
+      // Only DEPLOY_IN_PROGRESS says a deploy is running. Any other 409 is a conflict of state
+      // that waiting does not fix, so the server's words are shown as they are
+      // (getloopscale/loop-runtime#1441).
+      if (serverCode !== undefined && serverCode !== 'DEPLOY_IN_PROGRESS') {
+        return new ApiError(
+          serverMessage || 'The request conflicts with the current state of the project.',
+          3, status, serverCode,
+        );
+      }
       return new ApiError(
         serverMessage
           ? `${serverMessage} Wait for it to complete, or try again later.`
           : 'A deploy is already in progress for this environment. Wait for it to complete, or try again later.',
-        3, status, serverCode ?? 'DEPLOY_IN_PROGRESS',
+        3, status, 'DEPLOY_IN_PROGRESS',
       );
     }
     if (status === 422) {
@@ -215,6 +224,14 @@ export class ApiError extends Error {
       // Distinct from generic 503 because the CLI should NOT silently retry
       // (operator-initiated, can last minutes for PG resize). Show the
       // operator's message verbatim so users understand the planned downtime.
+      // A lock that stayed busy past its timeout: the server rolled back and did nothing, and
+      // the request was already sent again as many times as allowed (getloopscale/loop-runtime#1441).
+      if (serverCode === 'LOCK_TIMEOUT') {
+        return new ApiError(
+          'Another change to this environment held its lock, so nothing was done. Send the command again in a moment.',
+          3, status, 'LOCK_TIMEOUT',
+        );
+      }
       if (serverCode === 'MAINTENANCE_MODE') {
         return new ApiError(
           serverMessage || 'LoopScale is in maintenance mode. Mutations are temporarily disabled.',

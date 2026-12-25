@@ -238,8 +238,13 @@ export class ScaleCommand {
         }
         return this.exitWithError(opts, err.message, 3, err.code);
       }
-      if (err.statusCode === 409) {
+      if (err.statusCode === 409 && err.code === 'DEPLOY_IN_PROGRESS') {
         return this.exitWithError(opts, 'Another operation is in progress. Try again in a moment.', 3, 'DEPLOY_IN_PROGRESS');
+      }
+      if (err.statusCode === 409) {
+        // A conflict of state other than a running deploy: the server's code and message
+        // (getloopscale/loop-runtime#1441).
+        return this.exitWithError(opts, err.message, 3, err.code);
       }
       if (err.statusCode === 400) {
         return this.exitWithError(opts, err.message, 1, err.code);

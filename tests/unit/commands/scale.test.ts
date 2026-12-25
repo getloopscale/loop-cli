@@ -227,6 +227,24 @@ describe('ScaleCommand', () => {
   });
 
   describe('API errors', () => {
+    // getloopscale/loop-runtime#1441: only DEPLOY_IN_PROGRESS says a deploy is running. Any other
+    // 409 is a conflict of state, and its code and message are the server's.
+    it('reports a 409 that is not a deploy in progress with the server code and message', async () => {
+      const deps = createMockDeps({
+        scale: jest.fn().mockRejectedValue(
+          new ApiError('environment production is ROLLING_BACK', 3, 409, 'INVALID_TRANSITION'),
+        ),
+      });
+      const cmd = new ScaleCommand(deps);
+
+      const exitCode = await cmd.execute({ app: 'api', replicas: 3, json: true });
+
+      expect(exitCode).toBe(3);
+      const calls = (deps.writeTo as jest.Mock).mock.calls as string[][];
+      const out = JSON.parse(calls[calls.length - 1][0]);
+      expect(out).toMatchObject({ code: 'INVALID_TRANSITION', error: 'environment production is ROLLING_BACK' });
+    });
+
     it('should return exit code 3 for 409 concurrent operation', async () => {
       const deps = createMockDeps({
         scale: jest.fn().mockRejectedValue(new ApiError('Conflict', 3, 409, 'DEPLOY_IN_PROGRESS')),
