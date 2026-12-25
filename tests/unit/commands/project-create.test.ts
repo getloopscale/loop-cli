@@ -43,6 +43,35 @@ describe('ProjectCreateCommand', () => {
       expect(code).toBe(0);
     });
 
+    // Only a project that exists is an idempotent success; any other 409 (an older API's
+    // LOCK_TIMEOUT, for one) is a failure (getloopscale/loop-runtime#1441).
+    it('fails on a 409 that does not say the project exists', async () => {
+      const { ApiError } = await import('../../../src/api/client');
+      const deps = makeDeps({
+        createProject: async () => { throw new ApiError('lock busy', 3, 409, 'LOCK_TIMEOUT'); },
+      });
+      const cmd = new ProjectCreateCommand(deps);
+      const code = await cmd.execute('my-new-api');
+      expect(code).not.toBe(0);
+    });
+
+    it('returns 0 on 409 PROJECT_EXISTS', async () => {
+      const { ApiError } = await import('../../../src/api/client');
+      const cmd = new ProjectCreateCommand(makeDeps({
+        createProject: async () => { throw new ApiError('Project exists', 3, 409, 'PROJECT_EXISTS'); },
+      }));
+      expect(await cmd.execute('my-new-api')).toBe(0);
+    });
+
+    it('exits 3 with the API message when a lock timeout runs out of repeats', async () => {
+      const { ApiError } = await import('../../../src/api/client');
+      const deps = makeDeps({
+        createProject: async () => { throw new ApiError('another deploy of this account is adding a project', 3, 503, 'LOCK_TIMEOUT'); },
+      });
+      const cmd = new ProjectCreateCommand(deps);
+      expect(await cmd.execute('my-new-api')).toBe(3);
+    });
+
     it('returns 4 when not authenticated', async () => {
       const cmd = new ProjectCreateCommand(makeDeps({ getToken: () => null }));
       const code = await cmd.execute('my-new-api');
@@ -132,7 +161,7 @@ describe('ProjectCreateCommand', () => {
     it('shows already exists message on 409', async () => {
       const { ApiError } = await import('../../../src/api/client');
       const cmd = new ProjectCreateCommand(makeDeps({
-        createProject: async () => { throw new ApiError('Conflict', 1, 409); },
+        createProject: async () => { throw new ApiError('Conflict', 1, 409, 'PROJECT_EXISTS'); },
       }));
       await cmd.execute('my-new-api');
       expect(output[0]).toBe('Project my-new-api already exists.');
@@ -168,7 +197,7 @@ describe('ProjectCreateCommand', () => {
     it('outputs JSON on 409 with status already_exists', async () => {
       const { ApiError } = await import('../../../src/api/client');
       const cmd = new ProjectCreateCommand(makeDeps({
-        createProject: async () => { throw new ApiError('Conflict', 1, 409); },
+        createProject: async () => { throw new ApiError('Conflict', 1, 409, 'PROJECT_EXISTS'); },
       }));
       const code = await cmd.execute('my-new-api', { json: true });
       expect(code).toBe(0);

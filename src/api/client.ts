@@ -67,6 +67,25 @@ function connectionRefused(err: unknown): boolean {
   return false;
 }
 
+/** Waits ms, and stops waiting with the signal's reason when it aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /** The wait a Retry-After header asks for, in seconds or as an HTTP date; undefined if absent. */
 function retryAfterMs(value: string | null | undefined, nowMs: number): number | undefined {
   if (value === null || value === undefined || value.trim() === '') return undefined;
@@ -74,6 +93,19 @@ function retryAfterMs(value: string | null | undefined, nowMs: number): number |
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - nowMs;
   if (!Number.isFinite(ms)) return undefined;
   return Math.min(Math.max(0, ms), RETRY_AFTER_CAP_MS);
+}
+
+/**
+ * Aborts the requests of the running command when it gives up (getloopscale/loop-runtime#1441).
+ * A CLI process runs one command, so one controller serves every client: once the command's
+ * timeout fires, the request in flight is aborted and no repeat is sent, so a command never
+ * reports a timeout and then acts.
+ */
+const pendingRequests = new AbortController();
+
+/** Stops every request of this process: the one in flight and any repeat not yet sent. */
+export function abortPendingRequests(): void {
+  pendingRequests.abort(new Error('The command gave up waiting for the API.'));
 }
 
 /** CLI version for User-Agent header. */
@@ -191,20 +223,20 @@ export class ApiError extends Error {
       );
     }
     if (status === 409) {
-      // Only DEPLOY_IN_PROGRESS says a deploy is running. Any other 409 is a conflict of state
-      // that waiting does not fix, so the server's words are shown as they are
-      // (getloopscale/loop-runtime#1441).
-      if (serverCode !== undefined && serverCode !== 'DEPLOY_IN_PROGRESS') {
+      // Only DEPLOY_IN_PROGRESS says a deploy is running. Any other 409, with or without a
+      // code, is a conflict of state that waiting does not fix, so the server's words are
+      // shown as they are (getloopscale/loop-runtime#1441).
+      if (serverCode === 'DEPLOY_IN_PROGRESS') {
         return new ApiError(
-          serverMessage || 'The request conflicts with the current state of the project.',
+          serverMessage
+            ? `${serverMessage} Wait for it to complete, or try again later.`
+            : 'A deploy is already in progress for this environment. Wait for it to complete, or try again later.',
           3, status, serverCode,
         );
       }
       return new ApiError(
-        serverMessage
-          ? `${serverMessage} Wait for it to complete, or try again later.`
-          : 'A deploy is already in progress for this environment. Wait for it to complete, or try again later.',
-        3, status, 'DEPLOY_IN_PROGRESS',
+        serverMessage || 'The request conflicts with the current state of the project.',
+        3, status, serverCode ?? 'CONFLICT',
       );
     }
     if (status === 422) {
@@ -224,11 +256,11 @@ export class ApiError extends Error {
       // Distinct from generic 503 because the CLI should NOT silently retry
       // (operator-initiated, can last minutes for PG resize). Show the
       // operator's message verbatim so users understand the planned downtime.
-      // A lock that stayed busy past its timeout: the server rolled back and did nothing, and
-      // the request was already sent again as many times as allowed (getloopscale/loop-runtime#1441).
+      // A lock that stayed busy past its timeout, after the repeats the client allows. The
+      // server's message says which lock (getloopscale/loop-runtime#1441).
       if (serverCode === 'LOCK_TIMEOUT') {
         return new ApiError(
-          'Another change to this environment held its lock, so nothing was done. Send the command again in a moment.',
+          serverMessage || 'The environment was busy with another change. Send the command again in a moment.',
           3, status, 'LOCK_TIMEOUT',
         );
       }
@@ -348,9 +380,10 @@ export class ApiClient {
     // connection or a 502/504. A 429, a 503 with Retry-After or a refused connection did not.
     let mayHaveActed = false;
 
+    const gaveUp = pendingRequests.signal;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       if (attempt > 0 && serverDelayMs !== undefined) {
-        await new Promise((resolve) => setTimeout(resolve, serverDelayMs));
+        await sleep(serverDelayMs, gaveUp);
         serverDelayMs = undefined;
       } else if (attempt > 0) {
         // T-06: exponential backoff with ±10% jitter to avoid thundering-herd.
@@ -358,15 +391,16 @@ export class ApiClient {
         const base = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
         const jitter = base * RETRY_JITTER_PCT * (Math.random() * 2 - 1);
         const delay = Math.floor(base + jitter);
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await sleep(delay, gaveUp);
       }
+      gaveUp.throwIfAborted();
 
       try {
         const init: RequestInit = {
           method,
           headers,
           body: bodyStr,
-          signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
+          signal: AbortSignal.any([AbortSignal.timeout(API_REQUEST_TIMEOUT_MS), gaveUp]),
         };
 
         const res = await this.fetchFn(url, init);
@@ -394,7 +428,15 @@ export class ApiClient {
             return undefined as T;
           }
 
-          const apiError = this.mapError(res.status, errorBody);
+          let apiError = this.mapError(res.status, errorBody);
+          // A lock timeout says the change was not made. An earlier attempt that timed out or
+          // lost its connection may have made it, and the last answer cannot say otherwise.
+          if (apiError.code === 'LOCK_TIMEOUT' && mayHaveActed) {
+            apiError = new ApiError(
+              `${apiError.message} An earlier attempt may have completed; check the state before sending the command again.`,
+              apiError.exitCode, apiError.statusCode, apiError.code,
+            );
+          }
 
           // Sprint 8 v3.2 / CHG-002a / D-7: MAINTENANCE_MODE is operator-initiated
           // and can persist for minutes during PG resize / mgmt rolling upgrade.
@@ -428,6 +470,8 @@ export class ApiClient {
           // Mapped above and already judged by mayRepeat: it reached here to be thrown.
           throw err;
         }
+        // The command gave up: the abort is not a network failure to repeat.
+        gaveUp.throwIfAborted();
 
         // Network errors (ECONNRESET, ECONNREFUSED, etc.) — retry
         const isNetworkError = isNetworkFailure(err);

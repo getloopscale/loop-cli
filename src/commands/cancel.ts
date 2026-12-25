@@ -85,7 +85,8 @@ export class CancelCommand {
       if (err.statusCode === 404) {
         return this.exitWithError(opts, `Build ${buildId} not found.`, 3, 'BUILD_NOT_FOUND');
       }
-      if (err.statusCode === 409) {
+      // Only BUILD_ALREADY_COMPLETED says the build ended (getloopscale/loop-runtime#1441).
+      if (err.statusCode === 409 && (err.code === 'BUILD_ALREADY_COMPLETED' || err.code === 'CONFLICT')) {
         return this.exitWithError(opts, `Build ${buildId} has already completed. Nothing to cancel.`, 3, 'BUILD_ALREADY_COMPLETED');
       }
       return this.exitWithError(opts, formatErrorMessage('Cancel failed', err.message, 'Try again'), 3, err.code);
