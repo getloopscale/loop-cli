@@ -2115,6 +2115,44 @@ describe('DeployCommand', () => {
     });
   });
 
+  describe('build.failed of a deploy the platform refused', () => {
+    // The API fails the build at the first refusal of a deploy and sends one build.failed
+    // with the refusal's code in reason_code and "[CODE] message" in reason and error.
+    const refused = {
+      build_id: 'build-deadbeef', status: 'failed', reason_code: 'ENVIRONMENT_RECOVERING',
+      reason: '[ENVIRONMENT_RECOVERING] shop/production is recovering from a database restore; the deploy of build build-deadbeef was not asked for, send it again in a moment',
+      error: '[ENVIRONMENT_RECOVERING] shop/production is recovering from a database restore; the deploy of build build-deadbeef was not asked for, send it again in a moment',
+    };
+    const refusingStream = () => jest.fn().mockImplementation(
+      (_buildId: string, onEvent: (event: SSEEvent) => void) => {
+        onEvent({ type: 'build.failed', data: refused });
+        return { close: jest.fn() };
+      },
+    );
+
+    it('shows the code and the message', async () => {
+      const deps = createMockDeps({ connectSSE: refusingStream() });
+
+      const exitCode = await new DeployCommand(deps).execute({});
+
+      expect(exitCode).toBe(2);
+      expect(deps.writeError).toHaveBeenCalledWith(expect.stringContaining('[ENVIRONMENT_RECOVERING]'));
+      expect(deps.writeError).toHaveBeenCalledWith(expect.stringContaining('is recovering from a database restore'));
+    });
+
+    it('carries the reason code in --json', async () => {
+      const deps = createMockDeps({ connectSSE: refusingStream() });
+
+      const exitCode = await new DeployCommand(deps).execute({ json: true });
+
+      expect(exitCode).toBe(2);
+      const doc = JSON.parse(String((deps.writeTo as jest.Mock).mock.calls.at(-1)?.[0]));
+      expect(doc.code).toBe('BUILD_FAILED');
+      expect(doc.reason_code).toBe('ENVIRONMENT_RECOVERING');
+      expect(doc.error).toContain('is recovering from a database restore');
+    });
+  });
+
   describe('deploy.sync_failed SSE event', () => {
     // The build had succeeded, so the build-state check that guards a dropped
     // stream turned the reported deploy failure into exit 0.

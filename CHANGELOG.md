@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `loopscale deploy --json` carries the API's `reason_code` when the build fails, such as `ENVIRONMENT_RECOVERING` or `DELIVERY_OPERATION_CONFLICT` for a deploy the platform refused, so a script can branch on the code instead of the text (getloopscale/loop-runtime#1649).
+
 ## [0.9.0] - 2026-12-25
 
 ### Changed
