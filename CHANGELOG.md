@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "Progressive deploy" line of `loopscale status`, which read a `rollout` field the API never sends (#134).
 
 ### Fixed
-- A command that times out stops its requests: the one in flight is aborted and no repeat is sent, so a command no longer reports a timeout and then completes the change it gave up on (getloopscale/loop-runtime#1441).
+- A command that times out stops its requests: the one in flight is aborted and no repeat or token refresh is sent, so a command no longer reports a timeout and then completes the change it gave up on. It prints one result, the timeout, where `--json` used to print a second document for the aborted request (getloopscale/loop-runtime#1441).
 - `loopscale deploy` reads the cause of a failed deploy from `reason_code` and shows the API's `reason` as written, so a probe failure keeps its path and status instead of printing lowercased (getloopscale/loop-runtime#1435). `--json` carries `reason_code`. A deploy the release reaper ends with `deploy.git_push_failed` or `deploy.failed` now ends the command with exit code 3, instead of waiting for the stream to close.
 - `loopscale deploy` prints a canary abort without a percentage when the API did not observe the weight the canary reached, instead of "aborted at 0%"; `--json` carries `weight: null` then (getloopscale/loop-runtime#1436).
 - `loopscale deploy` prints the build's error when it learns of the failure by polling, read from `error`, the field the API sends, instead of "unknown error" (#133).

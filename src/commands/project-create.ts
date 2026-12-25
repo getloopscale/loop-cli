@@ -96,8 +96,8 @@ export class ProjectCreateCommand {
         return this.exitWithError(opts, 'Authentication failed. Run: loopscale login', 4, 'AUTH_REQUIRED');
       }
       // A project that exists is an idempotent success; a 409 that says something else is not
-      // (getloopscale/loop-runtime#1441). A 409 without a code (CONFLICT) is an older API's.
-      if (err.statusCode === 409 && (err.code === 'PROJECT_EXISTS' || err.code === 'CONFLICT')) {
+      // (getloopscale/loop-runtime#1441).
+      if (err.statusCode === 409 && err.code === 'PROJECT_EXISTS') {
         if (opts.json) {
           this.deps.writeTo(JSON.stringify({ name, status: 'already_exists' }));
         } else {

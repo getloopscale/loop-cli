@@ -34,13 +34,16 @@ describe('ProjectCreateCommand', () => {
       expect(code).toBe(0);
     });
 
-    it('returns 0 on 409 conflict (idempotent)', async () => {
+    // A 409 with no code says nothing about the project: the API names an existing project
+    // PROJECT_EXISTS, and anything else fails rather than report a project nobody saw.
+    it('fails on a 409 without a code', async () => {
       const { ApiError } = await import('../../../src/api/client');
-      const cmd = new ProjectCreateCommand(makeDeps({
-        createProject: async () => { throw new ApiError('Conflict', 1, 409, 'CONFLICT'); },
-      }));
+      const deps = makeDeps({
+        createProject: async () => { throw new ApiError('State conflict', 3, 409, 'CONFLICT'); },
+      });
+      const cmd = new ProjectCreateCommand(deps);
       const code = await cmd.execute('my-new-api');
-      expect(code).toBe(0);
+      expect(code).not.toBe(0);
     });
 
     // Only a project that exists is an idempotent success; any other 409 (an older API's
