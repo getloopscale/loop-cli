@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A refusal whose `Retry-After` asks for a wait longer than 30 seconds, such as 503 `CELL_CAPACITY_EXHAUSTED` with `Retry-After: 120`, is no longer sent again after 30 seconds, before the API is ready for it. The command stops with the API's message and says when to send it again ("Send the command again in 120 seconds.") (#140).
+- `npm run descriptor:check` no longer fails with HTTP 403 when the unauthenticated GitHub API limit of the address is spent: without `GITHUB_TOKEN` it reads the pinned loop-runtime commit with git and sends no request to the API. With `GITHUB_TOKEN` it still uses the API, and a 403 or 429 for a spent rate limit is reported as a rate limit with its reset time, not as a drift (#151).
 
 ## [0.9.0] - 2026-12-25
 
