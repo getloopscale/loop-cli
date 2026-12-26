@@ -576,4 +576,59 @@ describe('ApiClient', () => {
       expect(Date.now() - started).toBeLessThan(500);
     });
   });
+
+  // A repeat waits at least what Retry-After asks for (#140). A longer wait than the client
+  // allows used to be cut to 30 seconds, so the repeat met the same refusal.
+  describe('Retry-After longer than the client waits (#140)', () => {
+    const message = 'The cell has no room for this deploy.';
+    function refusing(code: number, retryAfter: string, apiCode = 'CELL_CAPACITY_EXHAUSTED') {
+      const calls: RequestInit[] = [];
+      const fetchFn = async (_url: string, init?: RequestInit): Promise<Response> => {
+        calls.push(init ?? {});
+        return {
+          ok: false, status: code, headers: new Headers({ 'Retry-After': retryAfter }),
+          json: async () => ({ code: apiCode, message }),
+        } as Response;
+      };
+      return { calls, fetchFn };
+    }
+
+    it('stops instead of repeating early, and says when to send the command again', async () => {
+      const { calls, fetchFn } = refusing(503, '120');
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 3 });
+
+      const started = Date.now();
+      const err = await client.post('/api/v1/deploys', {}).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ exitCode: 3, statusCode: 503, code: 'CELL_CAPACITY_EXHAUSTED' });
+      expect((err as ApiError).message).toBe(`${message} Send the command again in 120 seconds.`);
+      expect(calls).toHaveLength(1);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it('reads a Retry-After given as an HTTP date and rounds the seconds up', async () => {
+      const { calls, fetchFn } = refusing(503, new Date(Date.now() + 90_000).toUTCString());
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 3 });
+
+      const err = (await client.post('/api/v1/deploys', {}).catch((e: unknown) => e)) as ApiError;
+      expect(err.message).toMatch(/Send the command again in (89|90) seconds\.$/);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('does not repeat a GET early either', async () => {
+      const { calls, fetchFn } = refusing(503, '120', 'SERVICE_UNAVAILABLE');
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 3 });
+
+      await expect(client.get('/api/v1/projects')).rejects.toThrow('Send the command again in 120 seconds.');
+      expect(calls).toHaveLength(1);
+    });
+
+    it('does not repeat a 429 early either', async () => {
+      const { calls, fetchFn } = refusing(429, '120', 'CELL_AT_CAPACITY');
+      const client = new ApiClient({ baseURL, token: null, fetchFn, maxRetries: 3 });
+
+      await expect(client.post('/api/v1/deploys', {})).rejects.toMatchObject({ statusCode: 429, code: 'CELL_AT_CAPACITY' });
+      expect(calls).toHaveLength(1);
+    });
+  });
 });

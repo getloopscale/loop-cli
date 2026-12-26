@@ -27,8 +27,12 @@ const RETRY_BASE_DELAY_MS = 1000;
 /** Jitter ±10% added to backoff to avoid thundering-herd retry storms. */
 const RETRY_JITTER_PCT = 0.1;
 
-/** Longest wait a server's Retry-After can ask for before the CLI uses its own backoff. */
-const RETRY_AFTER_CAP_MS = 30_000;
+/**
+ * Longest wait a server's Retry-After can ask for that the CLI waits out before repeating. A
+ * longer wait stops the command, which says when to send it again (#140): a repeat sent before
+ * the time the server asked for meets the same refusal (RFC 9110 §10.2.3).
+ */
+const MAX_RETRY_AFTER_WAIT_MS = 30_000;
 
 /** Methods that are idempotent by definition (RFC 9110 §9.2.2), so a repeat cannot act twice. */
 const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS']);
@@ -92,7 +96,7 @@ function retryAfterMs(value: string | null | undefined, nowMs: number): number |
   const seconds = Number(value);
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - nowMs;
   if (!Number.isFinite(ms)) return undefined;
-  return Math.min(Math.max(0, ms), RETRY_AFTER_CAP_MS);
+  return Math.max(0, ms);
 }
 
 /**
@@ -461,6 +465,14 @@ export class ApiClient {
             attempt < this.maxRetries &&
             mayRepeat(method, headers, { status: res.status, retryAfter: retryAfter !== undefined })
           ) {
+            // The server asked for a longer wait than the command waits: stop, and say when to
+            // send it again, instead of repeating before the server is ready (#140).
+            if (retryAfter !== undefined && retryAfter > MAX_RETRY_AFTER_WAIT_MS) {
+              throw new ApiError(
+                `${apiError.message} Send the command again in ${Math.ceil(retryAfter / 1000)} seconds.`,
+                apiError.exitCode, apiError.statusCode, apiError.code,
+              );
+            }
             lastError = apiError;
             serverDelayMs = retryAfter;
             mayHaveActed ||= !(res.status === 429 || (res.status === 503 && retryAfter !== undefined));
