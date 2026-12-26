@@ -10,13 +10,34 @@ interface EnvItem {
   status: string;
 }
 
-interface EnvListResponse {
+export interface EnvListResponse {
   environments: EnvItem[];
+  /** Count of every environment, across all pages. Older APIs leave it out. */
+  total?: number;
+}
+
+export interface EnvListPage {
+  limit: number;
+  offset: number;
+}
+
+/** The largest page the API serves (loop-runtime pagination max). */
+export const ENV_LIST_PAGE_SIZE = 100;
+
+/** environmentsPath builds the URL of one page of environments. */
+export function environmentsPath(project: string | undefined, limit: number, offset: number): string {
+  const params = new URLSearchParams();
+  if (project) {
+    params.set('project', project);
+  }
+  params.set('limit', String(limit));
+  params.set('offset', String(offset));
+  return `/api/v1/environments?${params.toString()}`;
 }
 
 export interface EnvListDeps {
   getToken: () => string | null;
-  listEnvironments: () => Promise<EnvListResponse>;
+  listEnvironments: (page: EnvListPage) => Promise<EnvListResponse>;
   writeTo: (msg: string) => void;
   writeError: (msg: string) => void;
 }
@@ -48,21 +69,32 @@ export class EnvListCommand {
       return this.exitWithError(opts, 'Not authenticated. Run: loopscale login', 4, 'AUTH_REQUIRED');
     }
 
-    // 2. Call API
-    let response: EnvListResponse;
+    // 2. Call API, one page at a time, until every environment is read
+    const environments: EnvItem[] = [];
+    let total: number | undefined;
     try {
-      response = await this.deps.listEnvironments();
+      for (;;) {
+        const page = await this.deps.listEnvironments({ limit: ENV_LIST_PAGE_SIZE, offset: environments.length });
+        const rows = page.environments ?? [];
+        environments.push(...rows);
+        if (typeof page.total === 'number') {
+          total = page.total;
+        }
+        if (rows.length === 0) break;
+        if (total !== undefined ? environments.length >= total : rows.length < ENV_LIST_PAGE_SIZE) break;
+      }
     } catch (err) {
       return this.handleError(opts, err);
     }
+    const count = total ?? environments.length;
 
     // 3. Display result
     if (opts.json) {
-      this.deps.writeTo(JSON.stringify({ environments: response.environments, total: response.environments.length }));
+      this.deps.writeTo(JSON.stringify({ environments, total: count }));
       return 0;
     }
 
-    if (response.environments.length === 0) {
+    if (environments.length === 0) {
       this.deps.writeTo('No environments found.');
       return 0;
     }
@@ -70,11 +102,15 @@ export class EnvListCommand {
     this.deps.writeTo('Environments:');
     this.deps.writeTo('');
     this.deps.writeTo(`  ${pad('NAME', 14)}STATUS`);
-    for (const env of response.environments) {
+    for (const env of environments) {
       this.deps.writeTo(`  ${pad(env.name, 14)}${env.status}`);
     }
     this.deps.writeTo('');
-    this.deps.writeTo(`${response.environments.length} environment${response.environments.length !== 1 ? 's' : ''}`);
+    if (environments.length < count) {
+      this.deps.writeTo(`Showing ${environments.length} of ${count} environments`);
+    } else {
+      this.deps.writeTo(`${count} environment${count !== 1 ? 's' : ''}`);
+    }
 
     return 0;
   }

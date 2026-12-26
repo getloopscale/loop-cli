@@ -2,7 +2,7 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { ApiClient } from '../api/client';
-import { EnvListCommand } from '../commands/env-list';
+import { EnvListCommand, environmentsPath, type EnvListResponse } from '../commands/env-list';
 import { EnvCreateCommand } from '../commands/env-create';
 import { EnvDeleteCommand } from '../commands/env-delete';
 import { EnvInspectCommand } from '../commands/env-inspect';
@@ -28,9 +28,8 @@ export function registerEnvCommands(deps: CommandDeps): void {
 
       const cmd = new EnvListCommand({
         getToken: () => configStore.getToken(),
-        listEnvironments: async () => {
-          const query = cmdOpts.project ? `?project=${encodeURIComponent(cmdOpts.project)}` : '';
-          return apiClient.get<{ environments: Array<{ name: string; status: string }> }>(`/api/v1/environments${query}`);
+        listEnvironments: async ({ limit, offset }) => {
+          return apiClient.get<EnvListResponse>(environmentsPath(cmdOpts.project, limit, offset));
         },
         writeTo,
         writeError,
