@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2025-2026 The LoopScale Authors
 
-import { EnvListCommand, EnvListDeps } from '../../../src/commands/env-list';
+import { EnvListCommand, EnvListDeps, EnvListPage, environmentsPath } from '../../../src/commands/env-list';
 
 describe('EnvListCommand', () => {
   let output: string[];
@@ -15,6 +15,7 @@ describe('EnvListCommand', () => {
           { name: 'production', status: 'active' },
           { name: 'staging', status: 'active' },
         ],
+        total: 2,
       }),
       writeTo: (msg: string) => output.push(msg),
       writeError: (msg: string) => errors.push(msg),
@@ -137,6 +138,100 @@ describe('EnvListCommand', () => {
       const parsed = JSON.parse(output[0]);
       expect(parsed.environments).toEqual([]);
       expect(parsed.total).toBe(0);
+    });
+  });
+
+  describe('pagination', () => {
+    // A fake API holding `count` environments that serves them in pages, as
+    // loop-runtime does: `total` is the unpaginated count.
+    function pagedApi(count: number, opts: { total?: number; sendTotal?: boolean } = {}) {
+      const all = Array.from({ length: count }, (_, i) => ({ name: `env-${i}`, status: 'active' }));
+      const calls: EnvListPage[] = [];
+      const listEnvironments = async (page: EnvListPage) => {
+        calls.push(page);
+        const environments = all.slice(page.offset, page.offset + page.limit);
+        return opts.sendTotal === false ? { environments } : { environments, total: opts.total ?? count };
+      };
+      return { calls, listEnvironments };
+    }
+
+    it('fetches every page when the API has more than one', async () => {
+      const api = pagedApi(150);
+      const cmd = new EnvListCommand(makeDeps({ listEnvironments: api.listEnvironments }));
+      const code = await cmd.execute();
+      expect(code).toBe(0);
+      expect(api.calls).toEqual([{ limit: 100, offset: 0 }, { limit: 100, offset: 100 }]);
+      const allOutput = output.join('\n');
+      expect(allOutput).toContain('env-0 ');
+      expect(allOutput).toContain('env-149');
+      expect(allOutput).toContain('150 environments');
+      expect(allOutput).not.toContain('Showing');
+    });
+
+    it('--json lists every page and reports the API total', async () => {
+      const api = pagedApi(150);
+      const cmd = new EnvListCommand(makeDeps({ listEnvironments: api.listEnvironments }));
+      const code = await cmd.execute({ json: true });
+      expect(code).toBe(0);
+      expect(output).toHaveLength(1);
+      const parsed = JSON.parse(output[0]);
+      expect(parsed.environments).toHaveLength(150);
+      expect(parsed.total).toBe(150);
+    });
+
+    it('--json total is the API total, not the number of rows received', async () => {
+      const cmd = new EnvListCommand(makeDeps({
+        listEnvironments: async () => ({ environments: [{ name: 'production', status: 'active' }], total: 7 }),
+      }));
+      await cmd.execute({ json: true });
+      expect(JSON.parse(output[0]).total).toBe(7);
+    });
+
+    it('stops on an empty page and says how many of the total it shows', async () => {
+      const api = pagedApi(120, { total: 130 });
+      const cmd = new EnvListCommand(makeDeps({ listEnvironments: api.listEnvironments }));
+      const code = await cmd.execute();
+      expect(code).toBe(0);
+      expect(api.calls).toHaveLength(3);
+      expect(output.join('\n')).toContain('Showing 120 of 130 environments');
+    });
+
+    it('works with an API that sends no total', async () => {
+      const api = pagedApi(3, { sendTotal: false });
+      const cmd = new EnvListCommand(makeDeps({ listEnvironments: api.listEnvironments }));
+      await cmd.execute({ json: true });
+      expect(api.calls).toHaveLength(1);
+      const parsed = JSON.parse(output[0]);
+      expect(parsed.environments).toHaveLength(3);
+      expect(parsed.total).toBe(3);
+    });
+
+    it('keeps reading full pages from an API that sends no total', async () => {
+      const api = pagedApi(200, { sendTotal: false });
+      const cmd = new EnvListCommand(makeDeps({ listEnvironments: api.listEnvironments }));
+      await cmd.execute({ json: true });
+      expect(api.calls.map((c) => c.offset)).toEqual([0, 100, 200]);
+      expect(JSON.parse(output[0]).total).toBe(200);
+    });
+
+    it('returns 4 when a later page is refused as unauthorized', async () => {
+      const { ApiError } = await import('../../../src/api/client');
+      const api = pagedApi(150);
+      const cmd = new EnvListCommand(makeDeps({
+        listEnvironments: async (page) => {
+          if (page.offset > 0) throw new ApiError('Unauthorized', 4, 401);
+          return api.listEnvironments(page);
+        },
+      }));
+      const code = await cmd.execute({ json: true });
+      expect(code).toBe(4);
+      expect(output).toHaveLength(1);
+      expect(JSON.parse(output[0]).code).toBe('AUTH_REQUIRED');
+    });
+
+    it('builds the environments path with limit, offset and project', () => {
+      expect(environmentsPath(undefined, 100, 0)).toBe('/api/v1/environments?limit=100&offset=0');
+      expect(environmentsPath('my app&x', 100, 200)).toBe('/api/v1/environments?project=my+app%26x&limit=100&offset=200');
     });
   });
 
