@@ -26,7 +26,7 @@ function app(overrides: Partial<AppInput> = {}): AppInput {
 }
 
 function input(apps: AppInput[]): SubmitBuildInput {
-  return { project: 'hello', environment: 'production', apps, idempotencyKey: 'k1', commitSha: 'abc1234' };
+  return { project: 'hello', environment: 'production', apps, commitSha: 'abc1234' };
 }
 
 describe('buildRequestBody', () => {

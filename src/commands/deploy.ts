@@ -536,13 +536,7 @@ export class DeployCommand {
     uploadResult: import('./deploy-types').UploadResult,
     shouldWait: boolean,
   ): Promise<number> {
-    // 13. Generate deterministic Idempotency-Key (A-01)
-    const idempotencyKey = this.deps.generateIdempotencyKey(
-      uploadResult.commit_sha,
-      config.project,
-      environment,
-      selectedApps,
-    );
+    // 13. The Idempotency-Key is made from the request body where it is sent (#126).
     // M6: Build app inputs from normalized AppUnits (no inference at deploy time).
     // B15 (MEET-2026-04-23-059): forward scaling config so the API can enforce
     // plan caps and render the correct Deployment / HPA. Mutual exclusion is
@@ -582,7 +576,6 @@ export class DeployCommand {
         project: config.project,
         environment,
         apps: appInputs,
-        idempotencyKey,
         commitSha: uploadResult.commit_sha,
         noCache: opts.noCache,
       });
