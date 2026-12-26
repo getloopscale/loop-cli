@@ -2,11 +2,12 @@
 // Copyright 2025-2026 The LoopScale Authors
 
 import { promptConfirm } from '../output/prompt-confirm';
-import { createHash } from 'crypto';
 import { ApiClient } from '../api/client';
 import { SSEClient } from '../api/sse-client';
 import { DeployCommand } from '../commands/deploy';
 import { buildRequestBody } from '../commands/build-request';
+import { submitBuildIdempotently } from '../commands/build-submit';
+import { PendingBuildKeys } from '../config/pending-builds';
 import { ValidateCommand } from '../commands/validate';
 import { StatusCommand } from '../commands/status';
 import { LogsCommand } from '../commands/logs';
@@ -74,14 +75,17 @@ export function registerDeployCommands(deps: CommandDeps): void {
           // which broke `loopscale deploy` whenever no config file was written.
           uploadSource(deps.apiUrl, configStore.getToken(), bundlePath, servicesJson, provenance),
         submitBuild: async (input) => {
-          const headers: Record<string, string> = {
-            'Idempotency-Key': input.idempotencyKey,
-          };
-          const result = await apiClient.post<{ build_id: string; stream_url: string }>(
-            '/api/v1/builds',
-            buildRequestBody(input),
-            headers,
-          );
+          // One key per deploy intent, bound to the whole body and kept until the API answers (#126).
+          const result = await submitBuildIdempotently({
+            apiUrl: deps.apiUrl,
+            body: buildRequestBody(input),
+            store: new PendingBuildKeys(configStore.configDir),
+            post: (body, idempotencyKey) => apiClient.post<{ build_id: string; stream_url: string }>(
+              '/api/v1/builds',
+              body,
+              { 'Idempotency-Key': idempotencyKey },
+            ),
+          });
           // F-08: Ensure stream_url is absolute (API returns relative path)
           if (result.stream_url && result.stream_url.startsWith('/')) {
             result.stream_url = `${deps.apiUrl}${result.stream_url}`;
@@ -141,11 +145,6 @@ export function registerDeployCommands(deps: CommandDeps): void {
           } catch {
             return null;
           }
-        },
-        generateIdempotencyKey: (commitSha: string, project: string, environment: string, apps: string[]) => {
-          const window = Math.floor(Date.now() / 60000);
-          const input = [commitSha, project, environment, ...apps.sort(), String(window)].join(':');
-          return createHash('sha256').update(input).digest('hex').substring(0, 32);
         },
         writeTo: deployWriteTo,
         writeError: deployWriteError,

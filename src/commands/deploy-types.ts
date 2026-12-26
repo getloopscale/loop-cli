@@ -49,7 +49,6 @@ export interface SubmitBuildInput {
   project: string;
   environment: string;
   apps: AppInput[];
-  idempotencyKey: string;
   commitSha: string;
   noCache?: boolean;
 }
@@ -127,7 +126,6 @@ export interface DeployDeps {
   submitBuild: (input: SubmitBuildInput) => Promise<SubmitBuildResult>;
   connectSSE: (buildId: string, onEvent: (event: SSEEvent) => void) => SSEConnection;
   getSecrets: (project: string, environment: string) => Promise<string[]>;
-  generateIdempotencyKey: (commitSha: string, project: string, environment: string, apps: string[]) => string;
   /** Check build state as fallback when SSE stream breaks. */
   getBuildStatus?: (buildId: string) => Promise<BuildStatus>;
   /** Waits between two reads of the build after the stream ended early. */

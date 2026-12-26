@@ -61,7 +61,6 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       return { close: jest.fn() };
     }),
     getSecrets: jest.fn().mockResolvedValue([]),
-    generateIdempotencyKey: jest.fn().mockReturnValue('k1'),
     writeTo: jest.fn(),
     writeError: jest.fn(),
     isCI: false,
@@ -314,7 +313,6 @@ describe('Plan v1.1 EC-9 — findServicesJson is optional in DeployDeps', () => 
       submitBuild: async () => ({ build_id: '', stream_url: '' }),
       connectSSE: () => ({ close: () => undefined }),
       getSecrets: async () => [],
-      generateIdempotencyKey: () => '',
       writeTo: () => undefined,
       writeError: () => undefined,
       isCI: false,

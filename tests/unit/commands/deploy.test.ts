@@ -72,7 +72,6 @@ function createMockDeps(overrides: Partial<DeployDeps> = {}): DeployDeps {
       }
     ),
     getSecrets: jest.fn().mockResolvedValue([]),
-    generateIdempotencyKey: jest.fn().mockReturnValue('uuid-key-1234'),
     writeTo: jest.fn(),
     writeError: jest.fn(),
     isCI: false,
@@ -144,15 +143,16 @@ describe('DeployCommand', () => {
       expect(errOutput.length).toBeGreaterThan(0);
     }, 10000);
 
-    it('should send idempotency key and commitSha with build submission', async () => {
+    it('should send the commitSha with the build submission, leaving the key to where it is sent', async () => {
       const deps = createMockDeps();
       const cmd = new DeployCommand(deps);
 
       await cmd.execute({});
 
       expect(deps.submitBuild).toHaveBeenCalledWith(
-        expect.objectContaining({ idempotencyKey: 'uuid-key-1234', commitSha: 'abc1234' })
+        expect.objectContaining({ commitSha: 'abc1234' })
       );
+      expect((deps.submitBuild as jest.Mock).mock.calls[0][0]).not.toHaveProperty('idempotencyKey');
     });
 
     it('removes the archive after the upload', async () => {
