@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A refusal whose `Retry-After` asks for a wait longer than 30 seconds, such as 503 `CELL_CAPACITY_EXHAUSTED` with `Retry-After: 120`, is no longer sent again after 30 seconds, before the API is ready for it. The command stops with the API's message and says when to send it again ("Send the command again in 120 seconds.") (#140).
+
 ## [0.9.0] - 2026-12-25
 
 ### Changed
