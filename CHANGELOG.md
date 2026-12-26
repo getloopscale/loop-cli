@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `loopscale deploy --json` carries the API's `reason_code` when the build fails, such as `ENVIRONMENT_RECOVERING` or `DELIVERY_OPERATION_CONFLICT` for a deploy the platform refused, so a script can branch on the code instead of the text (getloopscale/loop-runtime#1649).
+
 ### Fixed
 - `loopscale deploy` sends one Idempotency-Key per deploy instead of one per minute, so a deploy whose answer was lost no longer starts a second build when it is sent again after the minute changed, and two deploys that differ only in `--no-cache` are no longer refused with `422 IDEMPOTENCY_MISMATCH`. The key is a random UUID bound to the whole request. It is kept in the CLI's config directory (`pending-builds.json`) until the API answers, and for 24 hours at most, so sending the same deploy again after a lost answer replays it and gets the build the first one started (#126).
 - A refusal whose `Retry-After` asks for a wait longer than 30 seconds, such as 503 `CELL_CAPACITY_EXHAUSTED` with `Retry-After: 120`, is no longer sent again after 30 seconds, before the API is ready for it. The command stops with the API's message and says when to send it again ("Send the command again in 120 seconds.") (#140).
