@@ -44,7 +44,7 @@ export const DESCRIPTOR_DEFAULTS = {
   targetCPU: 80,
 } as const;
 
-export type AppType = 'server' | 'worker';
+export type AppType = 'server' | 'worker' | 'run';
 
 /** The autoscaling block as written: a field left out is undefined. */
 export interface DescriptorAutoscaling {
@@ -61,6 +61,7 @@ export interface DescriptorApp {
   path?: string;
   port?: number;
   healthcheck?: string;
+  timeout?: number;
   replicas?: number;
   autoscaling?: DescriptorAutoscaling;
   secrets?: string[];
@@ -73,7 +74,10 @@ export interface Descriptor {
   apps: Record<string, DescriptorApp>;
 }
 
-/** An app with the defaults applied. port is 0 for a worker; replicas is 0 beside autoscaling. */
+/**
+ * An app with the defaults applied. port is 0 for a worker and a run; healthcheck is empty for
+ * a run; timeout is 0 for a server and a worker; replicas is 0 beside autoscaling.
+ */
 export interface ResolvedApp {
   runtime: string;
   start: string;
@@ -81,6 +85,7 @@ export interface ResolvedApp {
   path: string;
   port: number;
   healthcheck: string;
+  timeout: number;
   replicas: number;
   autoscaling: { min: number; max: number; targetCPU: number } | null;
   secrets: string[];
@@ -120,7 +125,7 @@ export class DescriptorError extends Error {
 /** The names of the fields the schema declares at each level, for the type checks of the tests. */
 export const DESCRIPTOR_FIELDS: readonly (keyof Descriptor)[] = ['apps', 'project', 'version'];
 export const APP_FIELDS: readonly (keyof DescriptorApp)[] = [
-  'autoscaling', 'healthcheck', 'path', 'port', 'replicas', 'runtime', 'secrets', 'start', 'type',
+  'autoscaling', 'healthcheck', 'path', 'port', 'replicas', 'runtime', 'secrets', 'start', 'timeout', 'type',
 ];
 export const AUTOSCALING_FIELDS: readonly (keyof DescriptorAutoscaling)[] = ['max', 'min', 'targetCPU'];
 
@@ -222,7 +227,9 @@ export function resolveApp(app: DescriptorApp): ResolvedApp {
     type,
     path: app.path ?? DESCRIPTOR_DEFAULTS.path,
     port: type === 'server' ? (app.port ?? DESCRIPTOR_DEFAULTS.port) : 0,
-    healthcheck: app.healthcheck ?? DESCRIPTOR_DEFAULTS.healthcheck,
+    // A run is not probed: it takes no healthcheck and stops after its timeout instead.
+    healthcheck: type === 'run' ? '' : (app.healthcheck ?? DESCRIPTOR_DEFAULTS.healthcheck),
+    timeout: type === 'run' ? (app.timeout as number) : 0,
     // 0 when the app declares no count: the platform picks it.
     replicas: app.autoscaling ? 0 : (app.replicas ?? 0),
     autoscaling: app.autoscaling
@@ -251,6 +258,11 @@ function checkRules(d: Descriptor): DescriptorProblem[] {
     const app = d.apps[name];
     const at = fieldPath(['apps', name]);
     const worker = app.type === 'worker';
+    if (app.type === 'run') {
+      problems.push(...runRules(at, app));
+    } else if (app.timeout !== undefined) {
+      problems.push({ field: `${at}.timeout`, message: 'only a run takes a timeout; remove timeout or set type: run' });
+    }
     if (worker && app.port !== undefined) {
       problems.push({ field: `${at}.port`, message: 'a worker receives no traffic and takes no port; remove port or set type: server' });
     }
@@ -275,6 +287,30 @@ function checkRules(d: Descriptor): DescriptorProblem[] {
     if (worker && min === 0) {
       problems.push({ field: `${at}.autoscaling.min`, message: 'a worker cannot scale to zero, because no request wakes it; set min to 1 or more' });
     }
+  }
+  return problems;
+}
+
+/**
+ * The rules of a run: it stops after its timeout, and it is one program a workflow starts, so it
+ * takes no traffic, no probe and no replica count.
+ */
+function runRules(at: string, app: DescriptorApp): DescriptorProblem[] {
+  const problems: DescriptorProblem[] = [];
+  if (app.timeout === undefined) {
+    problems.push({ field: `${at}.timeout`, message: 'a run stops after timeout seconds, so it needs one; set timeout from 1 to 86400' });
+  }
+  if (app.port !== undefined) {
+    problems.push({ field: `${at}.port`, message: 'a run receives no traffic and takes no port; remove port' });
+  }
+  if (app.healthcheck !== undefined) {
+    problems.push({ field: `${at}.healthcheck`, message: 'a run is not probed for readiness; remove healthcheck' });
+  }
+  if (app.replicas !== undefined) {
+    problems.push({ field: `${at}.replicas`, message: 'a run starts one pod each time a workflow asks for it, not a count of replicas; remove replicas' });
+  }
+  if (app.autoscaling !== undefined) {
+    problems.push({ field: `${at}.autoscaling`, message: 'a run starts one pod each time a workflow asks for it and does not scale; remove autoscaling' });
   }
   return problems;
 }

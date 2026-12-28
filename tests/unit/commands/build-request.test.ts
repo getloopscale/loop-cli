@@ -30,6 +30,13 @@ function input(apps: AppInput[]): SubmitBuildInput {
 }
 
 describe('buildRequestBody', () => {
+  it('sends the type and the timeout of a run, and no timeout for a server', () => {
+    const body = buildRequestBody(input([app(), app({ name: 'extract', type: 'run', port: null, timeoutSeconds: 900 })]));
+    expect(body.apps[1]).toMatchObject({ name: 'extract', type: 'run', timeout_seconds: 900 });
+    expect(body.apps[1]).not.toHaveProperty('port');
+    expect(body.apps[0]).not.toHaveProperty('timeout_seconds');
+  });
+
   it('sends the healthcheck each app declares', () => {
     const body = buildRequestBody(input([app({ healthcheck: '/' }), app({ name: 'api', healthcheck: '/ready' })]));
     expect(body.apps.map((a) => a.healthcheck)).toEqual(['/', '/ready']);

@@ -72,7 +72,9 @@ export function manifestFromDescriptor(
     services.push({
       name,
       runtime: app.runtime,
-      type: app.type === 'worker' ? 'worker' : 'server',
+      // The upload manifest (schema version 2) knows server and worker only. A run takes no
+      // traffic, as a worker does; the build request carries its real type and timeout.
+      type: app.type === 'worker' || app.type === 'run' ? 'worker' : 'server',
       port: app.port ?? 8080,
       proxy: `/${name}`,
       dev: app.start,

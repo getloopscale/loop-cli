@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `loopscale validate` and `loopscale deploy` accept an app of `type: run` with a `timeout` in seconds, from 1 to 86400: a program a workflow starts on request. A run takes no `port`, `healthcheck`, `replicas` or `autoscaling`, and only a run takes a `timeout`; the CLI refuses these with the platform's words. `loopscale deploy` sends a run's type and timeout with the build, and the platform builds it and stores its timeout with the release without starting it (getloopscale/loop-runtime#1777).
 - `loopscale deploy --json` carries the API's `reason_code` when the build fails, such as `ENVIRONMENT_RECOVERING` or `DELIVERY_OPERATION_CONFLICT` for a deploy the platform refused, so a script can branch on the code instead of the text (getloopscale/loop-runtime#1649).
 
 ### Fixed
