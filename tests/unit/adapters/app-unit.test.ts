@@ -10,7 +10,7 @@ describe('normalizeApp', () => {
     expect(unit).toEqual({
       name: 'api', type: 'server', path: '.', framework: 'custom', runtime: 'node', start: 'node server.js',
       healthcheck: '', port: 8080, build: 'buildpack', dockerfile: null, rendering: 'server', env: {},
-      secrets: [], replicas: 1, autoscaling: null,
+      secrets: [], replicas: 1, autoscaling: null, timeout: 0,
     });
   });
 
@@ -20,6 +20,11 @@ describe('normalizeApp', () => {
       replicas: 3, secrets: ['API_KEY'],
     });
     expect(unit).toMatchObject({ path: 'apps/api', port: 9000, healthcheck: '/ready', replicas: 3, secrets: ['API_KEY'] });
+  });
+
+  it('gives a run its timeout, no port and no healthcheck', () => {
+    const unit = normalizeApp('extract', { runtime: 'python', start: 'python extract.py', type: 'run', timeout: 900 });
+    expect(unit).toMatchObject({ type: 'run', timeout: 900, port: null, healthcheck: '' });
   });
 
   it('gives a worker no port', () => {

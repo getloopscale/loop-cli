@@ -4,6 +4,14 @@
 import { DescriptorManifestError, manifestFromDescriptor } from '../../../src/adapters/descriptor-manifest';
 
 describe('manifestFromDescriptor', () => {
+  it('writes a run as a worker of the upload manifest, which knows server and worker only', () => {
+    const manifest = manifestFromDescriptor({
+      project: 'hello',
+      apps: { extract: { runtime: 'python', start: 'python extract.py', type: 'run', timeout: 900 } },
+    });
+    expect(manifest.services[0]).toMatchObject({ name: 'extract', type: 'worker' });
+  });
+
   it('turns each app that declares runtime and start into a service of the manifest', () => {
     const manifest = manifestFromDescriptor({
       project: 'hello',

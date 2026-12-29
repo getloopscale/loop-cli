@@ -29,7 +29,7 @@ export interface AppAutoscaling {
 
 export interface AppInput {
   name: string;
-  type: string;                        // "server" | "worker" | "frontend" (always resolved)
+  type: string;                        // "server" | "worker" | "run" (always resolved)
   port: number | null;
   path: string;
   framework: string;
@@ -43,6 +43,7 @@ export interface AppInput {
   secrets: string[];
   replicas?: number;                   // B15: fixed replica count (omit when autoscaling is set)
   autoscaling?: AppAutoscaling;        // B15: HPA config (omit when replicas is set)
+  timeoutSeconds?: number;             // a run's loopscale.yaml timeout; omitted for a server and a worker
 }
 
 export interface SubmitBuildInput {

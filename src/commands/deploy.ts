@@ -298,7 +298,8 @@ export class DeployCommand {
           unit.start = st;
         }
         const hc = healthcheckByName[unit.name];
-        if (hc !== undefined) {
+        // A run is not probed: a healthcheck a shipped manifest gives it is not sent.
+        if (hc !== undefined && unit.type !== 'run') {
           unit.healthcheck = hc;
         }
       }
@@ -556,6 +557,7 @@ export class DeployCommand {
         rendering: unit.rendering,
         env: unit.env,
         secrets: unit.secrets,
+        ...(unit.type === 'run' ? { timeoutSeconds: unit.timeout } : {}),
       };
       // Send replicas only when autoscaling is absent. Default (1) is not forwarded
       // so the API keeps backward-compat with payloads from older CLIs.

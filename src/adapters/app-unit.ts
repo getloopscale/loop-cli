@@ -22,7 +22,7 @@ export interface AppAutoscaling {
 
 export interface AppUnit {
   name: string;
-  type: 'server' | 'worker' | 'frontend';
+  type: 'server' | 'worker' | 'run' | 'frontend';
   path: string;
   framework: string;
   runtime: string;                    // services.json runtime ("python" | "node") — the build-strategy key the API dispatches on (F-dom-2). Enriched from .loopscale/services.json at deploy time.
@@ -36,6 +36,7 @@ export interface AppUnit {
   secrets: string[];
   replicas: number;                   // desired replica count (default: 1)
   autoscaling: AppAutoscaling | null; // HPA configuration (null = no autoscaling)
+  timeout: number;                    // seconds a run may take; 0 for a server and a worker
 }
 
 /**
@@ -55,7 +56,7 @@ export function normalizeApp(name: string, raw: LoopScaleYamlApp): AppUnit {
     // The descriptor's own values; a manifest found at deploy time overrides them.
     runtime: app.runtime,
     start: app.start,
-    healthcheck: raw.healthcheck ?? '',
+    healthcheck: app.type === 'run' ? '' : (raw.healthcheck ?? ''),
     port: app.type === 'server' ? app.port : null,
     build: 'buildpack',
     dockerfile: null,
@@ -64,6 +65,7 @@ export function normalizeApp(name: string, raw: LoopScaleYamlApp): AppUnit {
     secrets: app.secrets,
     replicas: app.replicas === 0 ? 1 : app.replicas,
     autoscaling: app.autoscaling,
+    timeout: app.timeout,
   };
 }
 

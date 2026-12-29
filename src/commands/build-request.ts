@@ -18,6 +18,7 @@ export interface BuildRequestApp {
   secrets?: string[];
   replicas?: number;
   autoscaling?: AppAutoscaling;
+  timeout_seconds?: number;
 }
 
 export type BuildRequestBody = {
@@ -54,6 +55,8 @@ export function buildRequestBody(input: SubmitBuildInput): BuildRequestBody {
       // config so the API can enforce plan caps and render Deployment/HPA.
       ...(a.replicas != null ? { replicas: a.replicas } : {}),
       ...(a.autoscaling ? { autoscaling: a.autoscaling } : {}),
+      // The most seconds a run may take; the API refuses a run without it.
+      ...(a.timeoutSeconds ? { timeout_seconds: a.timeoutSeconds } : {}),
     })),
   };
 }
